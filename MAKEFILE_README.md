@@ -11,4 +11,10 @@ Run common tasks from the repository root with `make <target>`:
 | `make test` | Run automated unit tests (`tests/studio.test.ts`) |
 | `make lint` | Type-check TypeScript (`tsc --noEmit`) |
 | `make linux-desktop` | Install XDG `.desktop` launcher and icon into `~/.local/share/` |
-| `make clean` | Remove build artifacts (`dist/` and `server.js`) |
+| `make termux-setup` | Check/install Node.js 18+ for Termux or `proot-distro` |
+| `make termux-build` | Build standalone `dist-termux/` bundle (no `node_modules` needed) |
+| `make termux-start` | Start lightweight local server on `http://127.0.0.1:3000` |
+| `make termux-stop` | Stop background Termux server and release wake-lock |
+| `make termux-widget` | Install Android Termux:Widget home-screen shortcuts |
+| `make clean` | Remove build artifacts (`dist/`, `dist-termux/`, and `server.js`) |
+

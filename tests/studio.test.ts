@@ -1037,3 +1037,71 @@ test('Google Picker helpers classify Drive files and build MIME filters cleanly'
   assert.match(getPickerMimeTypes('projects'), /application\/json/);
 });
 
+test('Termux local server defaults to loopback, blocks traversal, and serves SPA & health', async () => {
+  const fsMod = await import('node:fs');
+  const osMod = await import('node:os');
+  const pathMod = await import('node:path');
+  const termuxServerMod = await import('../termux/local-server.mjs');
+
+  const prevPort = process.env.PORT;
+  const prevHost = process.env.HOST;
+  delete process.env.PORT;
+  delete process.env.HOST;
+  try {
+    const defaults = termuxServerMod.parseCliArgs([]);
+    assert.equal(defaults.host, '127.0.0.1');
+    assert.equal(defaults.port, 3000);
+    const lanArgs = termuxServerMod.parseCliArgs(['--lan', '--port', '4123']);
+    assert.equal(lanArgs.host, '0.0.0.0');
+    assert.equal(lanArgs.port, 4123);
+    assert.equal(termuxServerMod.parsePort('99999', 3000), 3000);
+  } finally {
+    if (prevPort === undefined) delete process.env.PORT;
+    else process.env.PORT = prevPort;
+    if (prevHost === undefined) delete process.env.HOST;
+    else process.env.HOST = prevHost;
+  }
+
+  const tmpDir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'aio-termux-test-'));
+  try {
+    fsMod.writeFileSync(pathMod.join(tmpDir, 'index.html'), '<!doctype html><title>AIO</title>');
+    assert.equal(termuxServerMod.resolveStaticFile(tmpDir, '/../../etc/passwd'), null);
+    assert.equal(termuxServerMod.resolveStaticFile(tmpDir, '/%2e%2e/secret'), null);
+    assert.equal(termuxServerMod.resolveStaticFile(tmpDir, '/a\\b'), null);
+    assert.equal(termuxServerMod.resolveStaticFile(tmpDir, '/a\0b'), null);
+    assert.equal(
+      termuxServerMod.resolveStaticFile(tmpDir, '/index.html'),
+      pathMod.join(tmpDir, 'index.html')
+    );
+
+    const server = termuxServerMod.createTermuxServer({ distDir: tmpDir });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address() as { port: number };
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const healthRes = await fetch(`${base}/api/health`);
+      assert.equal(healthRes.status, 200);
+      const health = (await healthRes.json()) as { ok: boolean; mode: string };
+      assert.equal(health.ok, true);
+      assert.equal(health.mode, 'termux-static');
+      assert.equal(healthRes.headers.get('x-content-type-options'), 'nosniff');
+
+      const spaRes = await fetch(`${base}/projects/recent`);
+      assert.equal(spaRes.status, 200);
+      assert.match(await spaRes.text(), /<title>AIO<\/title>/);
+
+      const missingAsset = await fetch(`${base}/assets/missing-123456.js`);
+      assert.equal(missingAsset.status, 404);
+
+      const apiProxy = await fetch(`${base}/api/compose`);
+      assert.equal(apiProxy.status, 501);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    fsMod.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
