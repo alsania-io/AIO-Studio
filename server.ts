@@ -8,7 +8,6 @@ import {
   ACE_STEP_XL_MODELS,
   AceStepAudioFormat,
   AceStepTaskType,
-  buildAceStepPayload,
   createAceMusicSession,
   deleteAceMusicSession,
   extractBearerToken,
@@ -552,12 +551,6 @@ app.get('/api/acemusic/models', async (req, res) => {
 });
 
 app.post('/api/acemusic/generate', async (req, res) => {
-  const creds = resolveActiveCredentials(req.headers.authorization);
-  if (!creds) {
-    res.status(401).json({ error: 'Connect your ACE-Step API account before generating audio.' });
-    return;
-  }
-
   const body = (req.body || {}) as {
     prompt?: unknown;
     lyrics?: unknown;
@@ -579,105 +572,52 @@ app.post('/api/acemusic/generate', async (req, res) => {
   const prompt = String(body.prompt || '').trim();
   const lyrics = String(body.lyrics || '').trim();
   const instrumental = Boolean(body.instrumental);
-  const model = String(body.model || 'acestep-v15-xl-turbo').trim().slice(0, 120);
+  const rawModel = typeof body.model === 'string' ? body.model.trim().slice(0, 120) : 'auto';
 
   if (!prompt && !lyrics && !instrumental) {
     res.status(400).json({ error: 'Enter a style prompt or lyrics to generate with ACE-Step 1.5 XL.' });
     return;
   }
 
-  const payload = buildAceStepPayload(
-    {
-      model,
-      prompt,
-      lyrics,
-      bpm: Number(body.bpm) || 104,
-      keySignature: String(body.keySignature || 'A minor'),
-      durationSeconds: Number(body.durationSeconds) || 30,
-      language: String(body.language || 'en'),
-      taskType: typeof body.taskType === 'string' ? (body.taskType as AceStepTaskType) : 'text2music',
-      inferenceSteps: Number(body.inferenceSteps),
-      guidanceScale: Number(body.guidanceScale),
-      shift: Number(body.shift),
-      seed: Number(body.seed),
-      thinking: body.thinking !== false,
-      audioFormat: typeof body.audioFormat === 'string' ? (body.audioFormat as AceStepAudioFormat) : 'wav',
-      instrumental,
-    },
-    creds.token
-  );
+  try {
+    const routed = await aiRouter.routeMusicTask({
+      authHeader: req.headers.authorization,
+      preferredModel: rawModel || 'auto',
+      payload: {
+        prompt,
+        lyrics,
+        bpm: Number(body.bpm) || 104,
+        keySignature: String(body.keySignature || 'A minor'),
+        durationSeconds: Number(body.durationSeconds) || 30,
+        language: String(body.language || 'en'),
+        taskType: typeof body.taskType === 'string' ? (body.taskType as AceStepTaskType) : 'text2music',
+        inferenceSteps: Number(body.inferenceSteps),
+        guidanceScale: Number(body.guidanceScale),
+        shift: Number(body.shift),
+        seed: Number(body.seed),
+        thinking: body.thinking !== false,
+        audioFormat: typeof body.audioFormat === 'string' ? (body.audioFormat as AceStepAudioFormat) : 'wav',
+        instrumental,
+      },
+    });
 
-  const cleanBase = creds.baseUrl.replace(/\/+$/, '').replace(/\/v1$/i, '');
-  const candidateEndpoints = [`${cleanBase}/release_task`, `${cleanBase}/v1/music/generate`];
-  let lastStatus = 500;
-  let lastError = 'Failed to submit generation task.';
-
-  for (const endpoint of candidateEndpoints) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
-    try {
-      const upstream = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${creds.token}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-
-      if (upstream.status === 404) {
-        lastStatus = 404;
-        lastError = `Endpoint ${endpoint} not found.`;
-        continue;
-      }
-
-      const text = await upstream.text();
-      let parsed: Record<string, unknown> = {};
-      try {
-        parsed = JSON.parse(text) as Record<string, unknown>;
-      } catch {
-        lastStatus = upstream.status || 500;
-        lastError = `Unexpected non-JSON response from ${endpoint} (HTTP ${upstream.status}).`;
-        continue;
-      }
-
-      if (!upstream.ok) {
-        const errField = parsed.error;
-        const msg =
-          typeof errField === 'object' && errField !== null && 'message' in errField
-            ? String((errField as { message?: unknown }).message)
-            : String(errField || parsed.message || `Generation request failed (HTTP ${upstream.status}).`);
-        res.status(upstream.status >= 400 && upstream.status < 500 ? upstream.status : 500).json({ error: msg });
-        return;
-      }
-
-      const dataObj = (parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed) as Record<string, unknown>;
-      const taskId = String(dataObj.task_id || dataObj.job_id || dataObj.id || '').trim();
-      if (!taskId) {
-        res.status(500).json({ error: 'Upstream response did not include a task_id or job_id.' });
-        return;
-      }
-
-      res.json({
-        taskId,
-        status: 'queued',
-        model,
-        inferenceSteps: payload.inference_steps,
-        guidanceScale: payload.guidance_scale,
-        shift: payload.shift,
-        taskType: payload.task_type,
-      });
-      return;
-    } catch (err: unknown) {
-      clearTimeout(timer);
-      lastError = err instanceof Error ? err.message : 'Failed to submit generation task.';
-    }
+    res.json({
+      taskId: routed.taskId,
+      status: 'queued',
+      model: routed.servedBy.model,
+      servedBy: routed.servedBy,
+      routedCapabilities: routed.routedCapabilities,
+      autoRouted: routed.autoRouted,
+      inferenceSteps: routed.inferenceSteps,
+      guidanceScale: routed.guidanceScale,
+      shift: routed.shift,
+      taskType: routed.taskType,
+    });
+  } catch (err: unknown) {
+    const status = err instanceof ProviderError && err.status >= 400 && err.status < 600 ? err.status : 500;
+    const message = err instanceof Error ? err.message : 'Failed to submit generation task.';
+    res.status(status).json({ error: message });
   }
-
-  res.status(lastStatus >= 400 && lastStatus < 500 ? lastStatus : 500).json({ error: lastError });
 });
 
 app.post('/api/acemusic/task', async (req, res) => {

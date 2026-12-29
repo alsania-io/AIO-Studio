@@ -546,3 +546,39 @@ export function extractAudioUrlFromResponse(payload: unknown, baseUrl: string): 
   }
   return null;
 }
+
+/**
+ * Ranks configured ACE-Step music generator entries for Auto-Route by Capability,
+ * filtering out entries missing required runtime credentials or endpoint URLs.
+ */
+export function rankMusicAutoCandidates(
+  models: SyncModelEntry[],
+  hasTokenFn: (model: SyncModelEntry) => boolean,
+  requireAudioInput = false
+): SyncModelEntry[] {
+  const usable = models.filter((m) => {
+    if (!m.capabilities.includes('music')) return false;
+    if (m.protocol !== 'acestep-api' || !m.endpointUrl) return false;
+    if (m.requiresToken && !hasTokenFn(m)) return false;
+    if (requireAudioInput && !(m.inputModalities || []).includes('audio')) return false;
+    return true;
+  });
+
+  const scoreModel = (m: SyncModelEntry): number => {
+    const id = m.modelId.toLowerCase();
+    let score = m.source === 'local' ? 10 : 5;
+    if (requireAudioInput) {
+      if (id.includes('base')) score += 40;
+    } else if (id.includes('turbo')) {
+      score += 40;
+    } else if (id.includes('sft')) {
+      score += 30;
+    } else if (id.includes('base')) {
+      score += 20;
+    }
+    return score;
+  };
+
+  return [...usable].sort((a, b) => scoreModel(b) - scoreModel(a) || a.name.localeCompare(b.name));
+}
+

@@ -1707,35 +1707,57 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 border-b border-[#222938] bg-[#0F131C] px-6 py-4">
                 {(
                   [
-                    { label: 'Active Lyrics & Toolkit', key: 'activeLyricsModelId', list: lyricsModels },
-                    { label: 'Active Style Prompt Writer', key: 'activeStyleModelId', list: styleModels },
-                    { label: 'Active Music Generator', key: 'activeMusicModelId', list: musicModels },
+                    { label: 'Active Lyrics & Toolkit', key: 'activeLyricsModelId', list: lyricsModels, canAuto: true },
+                    { label: 'Active Style Prompt Writer', key: 'activeStyleModelId', list: styleModels, canAuto: true },
+                    { label: 'Active Music Generator', key: 'activeMusicModelId', list: musicModels, canAuto: true },
                   ] as const
-                ).map(({ label, key, list }) => (
-                  <label key={key} className="space-y-1.5 text-xs">
-                    <span className="block font-medium text-[#C5CCD8]">{label}</span>
-                    <select
-                      value={syncState[key] || list[0]?.id || ''}
-                      disabled={list.length === 0}
-                      onChange={(e) => onUpdateSyncState({ [key]: e.target.value || null })}
-                      className="w-full rounded-md border border-[#2C3546] bg-[#0B0D11] px-2.5 py-2 text-xs text-[#E6E9EF] outline-none disabled:opacity-45"
-                    >
-                      {list.length === 0 ? (
-                        <option value="">No model assigned</option>
-                      ) : (
-                        list.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name} ·{' '}
-                            {formatModalityIoText(m.inputModalities, m.outputModalities, m.modelId, {
-                              providerId: m.byokProviderId,
-                              protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
-                            })}
-                          </option>
-                        ))
-                      )}
-                    </select>
-                  </label>
-                ))}
+                ).map(({ label, key, list, canAuto }) => {
+                  const allowAuto =
+                    canAuto && (key === 'activeMusicModelId' ? true : allVaultSelections.length > 0);
+                  const currentVal =
+                    syncState[key] === '__auto__' && allowAuto
+                      ? '__auto__'
+                      : syncState[key] || list[0]?.id || (allowAuto ? '__auto__' : '');
+                  return (
+                    <label key={key} className="space-y-1.5 text-xs">
+                      <span className="block font-medium text-[#C5CCD8]">{label}</span>
+                      <select
+                        aria-label={label}
+                        value={currentVal}
+                        disabled={list.length === 0 && !allowAuto}
+                        onChange={(e) => onUpdateSyncState({ [key]: e.target.value || null })}
+                        className="w-full rounded-md border border-[#2C3546] bg-[#0B0D11] px-2.5 py-2 text-xs text-[#E6E9EF] outline-none disabled:opacity-45"
+                      >
+                        {list.length === 0 && !allowAuto ? (
+                          <option value="">No model assigned</option>
+                        ) : (
+                          <>
+                            {allowAuto && (
+                              <option value="__auto__">Auto-Route by Capability</option>
+                            )}
+                            {list.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.name} ·{' '}
+                                {formatModalityIoText(m.inputModalities, m.outputModalities, m.modelId, {
+                                  providerId: m.byokProviderId,
+                                  protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
+                                })}
+                              </option>
+                            ))}
+                          </>
+                        )}
+                      </select>
+                      {key === 'activeMusicModelId' &&
+                        currentVal === '__auto__' &&
+                        list.length === 0 &&
+                        !aceMusicConnected && (
+                          <span className="block text-[10px] text-[#7F8B9F]">
+                            Connect ACE Music or add a local ACE-Step model below to route audio generation.
+                          </span>
+                        )}
+                    </label>
+                  );
+                })}
 
                 <div className="space-y-1.5 text-xs">
                   <div className="flex items-center justify-between gap-2">

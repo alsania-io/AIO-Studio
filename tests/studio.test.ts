@@ -51,7 +51,11 @@ import {
   parseAndVerifySettingsBackup,
 } from '../src/types/settingsBackup.ts';
 import { DEFAULT_STUDIO_PREFERENCES } from '../src/types/library.ts';
-import { DEFAULT_STUDIO_SYNC_STATE } from '../src/types/studioSync.ts';
+import {
+  DEFAULT_STUDIO_SYNC_STATE,
+  rankMusicAutoCandidates,
+  type SyncModelEntry,
+} from '../src/types/studioSync.ts';
 import {
   AUTO_ROUTER_SELECTION,
   SERVER_GEMINI_SELECTION,
@@ -66,6 +70,7 @@ import {
 } from '@alsania-io/ai-router';
 import {
   StudioAiRouterEngine,
+  capabilitiesForMusicTask,
   capabilitiesForTask,
   inferRouterCapabilities,
 } from '../server/aiRouter.ts';
@@ -1431,7 +1436,64 @@ test('StudioAiRouterEngine auto-routes by capability, fails over on rate-limit, 
   assert.equal(serverSelections[1]?.providerId, SERVER_GEMINI_SELECTION.providerId);
 });
 
+test('Music Auto-Route maps audio task capabilities and ranks ACE-Step candidates', () => {
+  assert.deepEqual(capabilitiesForMusicTask('text2music'), ['text_to_speech']);
+  assert.deepEqual(capabilitiesForMusicTask('cover'), ['text_to_speech', 'speech_to_text']);
+  assert.deepEqual(capabilitiesForMusicTask('repaint'), ['text_to_speech', 'speech_to_text']);
 
+  const entries: SyncModelEntry[] = [
+    {
+      id: 'cloud-base',
+      name: 'Cloud Base',
+      modelId: 'acestep-v15-xl-base',
+      source: 'byok',
+      protocol: 'acestep-api',
+      endpointUrl: 'https://api.acemusic.ai',
+      requiresToken: true,
+      capabilities: ['music'],
+      inputModalities: ['text', 'audio'],
+      outputModalities: ['audio'],
+      addedAt: 1000,
+    },
+    {
+      id: 'local-turbo',
+      name: 'Local Turbo',
+      modelId: 'acestep-v15-xl-turbo',
+      source: 'local',
+      protocol: 'acestep-api',
+      endpointUrl: 'http://127.0.0.1:8001',
+      requiresToken: false,
+      capabilities: ['music'],
+      inputModalities: ['text'],
+      outputModalities: ['audio'],
+      addedAt: 1000,
+    },
+    {
+      id: 'unauthenticated',
+      name: 'Missing Token Cloud',
+      modelId: 'acestep-v15-xl-turbo',
+      source: 'byok',
+      protocol: 'acestep-api',
+      endpointUrl: 'https://api.acemusic.ai',
+      requiresToken: true,
+      capabilities: ['music'],
+      inputModalities: ['text'],
+      outputModalities: ['audio'],
+      addedAt: 1000,
+    },
+  ];
 
+  const hasToken = (m: SyncModelEntry) => m.id === 'cloud-base';
 
+  const text2musicOrder = rankMusicAutoCandidates(entries, hasToken, false);
+  assert.deepEqual(
+    text2musicOrder.map((m) => m.id),
+    ['local-turbo', 'cloud-base']
+  );
 
+  const coverOrder = rankMusicAutoCandidates(entries, hasToken, true);
+  assert.deepEqual(
+    coverOrder.map((m) => m.id),
+    ['cloud-base']
+  );
+});

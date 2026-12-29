@@ -469,7 +469,9 @@ export async function generateWithByok(params: {
   modelId: string;
   systemPrompt: string;
   userPrompt: string;
+  expectJson?: boolean;
 }): Promise<string> {
+  const expectJson = params.expectJson !== false;
   const provider = BYOK_PROVIDERS[params.providerId];
   const modelId = params.modelId.trim();
   if (!modelId || modelId.length > 160 || /[\s\r\n?#\\]/.test(modelId)) {
@@ -525,7 +527,7 @@ export async function generateWithByok(params: {
           systemInstruction: { parts: [{ text: params.systemPrompt }] },
           contents: [{ role: 'user', parts: [{ text: params.userPrompt }] }],
           generationConfig: {
-            responseMimeType: 'application/json',
+            ...(expectJson ? { responseMimeType: 'application/json' } : {}),
             temperature: 0.7,
           },
         }),
@@ -572,9 +574,9 @@ export async function generateWithByok(params: {
       });
     };
 
-    let res = await callOpenAi(true);
+    let res = await callOpenAi(expectJson);
     // Retry once without response_format if the chosen model rejects JSON mode (e.g., reasoning models)
-    if (res.status === 400) {
+    if (expectJson && res.status === 400) {
       const errBody = await res.text().catch(() => '');
       if (/response_format|json_object|unsupported/i.test(errBody)) {
         res = await callOpenAi(false);

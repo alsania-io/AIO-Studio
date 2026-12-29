@@ -28,6 +28,7 @@ import {
   normalizeBaseForAceStep,
   normalizeBaseForOpenAi,
   providerTokenKey,
+  rankMusicAutoCandidates,
 } from '../types/studioSync';
 import { countLineSyllables } from '../utils/lyricToolkit';
 import { generateId } from '../utils/music';
@@ -47,6 +48,9 @@ interface StudioSyncPageProps {
   activeClipLyrics: string;
   canPushLyricsToClip: boolean;
   byokSessionId: string | null;
+  canAutoRoute?: boolean;
+  aceSessionId?: string | null;
+  aceMusicConnected?: boolean;
   onOpenSettings: () => void;
   onOpenAceMusicPage: () => void;
   onBackToStudio: () => void;
@@ -71,6 +75,9 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
   activeClipLyrics,
   canPushLyricsToClip,
   byokSessionId,
+  canAutoRoute = false,
+  aceSessionId = null,
+  aceMusicConnected = false,
   onOpenSettings,
   onOpenAceMusicPage,
   onBackToStudio,
@@ -97,15 +104,24 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
   const musicModels = useMemo(() => syncState.models.filter((m) => m.capabilities.includes('music')), [syncState.models]);
 
   const activeLyricsModel = useMemo(
-    () => lyricsModels.find((m) => m.id === syncState.activeLyricsModelId) || lyricsModels[0] || null,
-    [lyricsModels, syncState.activeLyricsModelId]
+    () =>
+      syncState.activeLyricsModelId === '__auto__' && canAutoRoute
+        ? null
+        : lyricsModels.find((m) => m.id === syncState.activeLyricsModelId) || lyricsModels[0] || null,
+    [lyricsModels, syncState.activeLyricsModelId, canAutoRoute]
   );
   const activeStyleModel = useMemo(
-    () => styleModels.find((m) => m.id === syncState.activeStyleModelId) || styleModels[0] || null,
-    [styleModels, syncState.activeStyleModelId]
+    () =>
+      syncState.activeStyleModelId === '__auto__' && canAutoRoute
+        ? null
+        : styleModels.find((m) => m.id === syncState.activeStyleModelId) || styleModels[0] || null,
+    [styleModels, syncState.activeStyleModelId, canAutoRoute]
   );
   const activeMusicModel = useMemo(
-    () => musicModels.find((m) => m.id === syncState.activeMusicModelId) || musicModels[0] || null,
+    () =>
+      syncState.activeMusicModelId === '__auto__'
+        ? null
+        : musicModels.find((m) => m.id === syncState.activeMusicModelId) || musicModels[0] || null,
     [musicModels, syncState.activeMusicModelId]
   );
 
@@ -122,7 +138,7 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
     const lines = [
       activeMusicModel
         ? `Music Model: ${activeMusicModel.name} (${activeMusicModel.modelId})`
-        : 'Music Model: (none selected)',
+        : 'Music Model: Auto-Route by Capability',
       `BPM: ${projectBpm} | Key: ${projectKey} | Duration: ${syncState.durationSeconds}s | Language: ${syncState.language} | Format: ${syncState.audioFormat}`,
       '',
       'Style Prompt:',
@@ -150,12 +166,12 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
   };
 
   const callTextModel = async (
-    model: SyncModelEntry,
+    model: SyncModelEntry | null,
     systemPrompt: string,
     userPrompt: string,
     proxyPayload: Record<string, unknown>
   ): Promise<string> => {
-    if (model.protocol === 'byok-proxy') {
+    if (!model || model.protocol === 'byok-proxy') {
       const res = await fetch('/api/studio-sync/text', {
         method: 'POST',
         headers: {
@@ -169,8 +185,12 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
           durationSeconds: syncState.durationSeconds,
           language: syncState.language,
           styleContext: syncState.stylePrompt,
-          providerId: model.source === 'server-gemini' ? 'server-gemini' : model.byokProviderId,
-          modelId: model.modelId,
+          providerId: !model
+            ? 'auto'
+            : model.source === 'server-gemini'
+              ? 'server-gemini'
+              : model.byokProviderId,
+          modelId: !model ? 'auto' : model.modelId,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
@@ -252,7 +272,7 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
   const handleGenerateText = async (role: 'lyrics' | 'style') => {
     setGenError(null);
     const model = role === 'lyrics' ? activeLyricsModel : activeStyleModel;
-    if (!model) {
+    if (!model && !canAutoRoute) {
       setGenError(`No ${role} model configured yet. Add one in Settings → Models & Providers.`);
       return;
     }
@@ -262,8 +282,9 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
       return;
     }
 
+    const modelLabel = model ? model.name : 'Capability Router';
     setBusyRole(role);
-    setJobStage(`Generating ${role === 'style' ? 'style prompt' : 'lyrics'} with ${model.name}…`);
+    setJobStage(`Generating ${role === 'style' ? 'style prompt' : 'lyrics'} with ${modelLabel}…`);
 
     const sys =
       role === 'style'
@@ -281,10 +302,10 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
 
       if (role === 'style') {
         onUpdateSyncState({ stylePrompt: generated });
-        onNotify(`Style prompt generated via ${model.name}.`);
+        onNotify(`Style prompt generated via ${modelLabel}.`);
       } else {
         onUpdateSyncState({ lyrics: generated, instrumental: false });
-        onNotify(`Lyrics generated via ${model.name}.`);
+        onNotify(`Lyrics generated via ${modelLabel}.`);
       }
     } catch (err: unknown) {
       setGenError(err instanceof Error ? err.message : 'Failed to generate content.');
@@ -296,7 +317,7 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
 
   const handleRunToolkitTask = async (task: ToolkitTask, prompt: string) => {
     setGenError(null);
-    if (!activeLyricsModel) {
+    if (!activeLyricsModel && !canAutoRoute) {
       setGenError('Add a Lyrics model in Settings → Models & Providers to run AI lyric toolkit actions.');
       return;
     }
@@ -309,8 +330,9 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
       return;
     }
 
+    const modelLabel = activeLyricsModel ? activeLyricsModel.name : 'Capability Router';
     setBusyTask(task);
-    setJobStage(`Running ${task} with ${activeLyricsModel.name}…`);
+    setJobStage(`Running ${task} with ${modelLabel}…`);
 
     const localSpecs: Record<ToolkitTask, { sys: string; user: string }> = {
       hooks: {
@@ -425,34 +447,98 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
     }, 2000);
   };
 
-  const handleMakeMusic = async () => {
-    setGenError(null);
-    if (!activeMusicModel) {
-      setGenError('Add a Music model in Settings → Models & Providers first.');
-      return;
-    }
-    if (activeMusicModel.protocol !== 'acestep-api' || !activeMusicModel.endpointUrl) {
-      setGenError('Direct audio synthesis requires an ACE-Step Music API endpoint. Use Copy Bundle to send your lyrics & prompt to acemusic.ai/create/.');
+  const pollCloudMusicJob = (taskId: string, modelLabel: string, attempts = 0) => {
+    if (attempts > 180) {
+      stopPolling();
+      setGenError('Timed out waiting for ACE Music cloud generation to finish.');
       return;
     }
 
-    const baseUrl = normalizeBaseForAceStep(activeMusicModel.endpointUrl);
-    const token = resolveRuntimeToken(activeMusicModel);
-    if (activeMusicModel.requiresToken && !token) {
-      setGenError(`Re-enter the session API key for ${activeMusicModel.name} in Settings → Models & Providers.`);
-      return;
+    pollTimerRef.current = window.setTimeout(async () => {
+      try {
+        const res = await fetch('/api/acemusic/task', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(aceSessionId ? { Authorization: `Bearer ${aceSessionId}` } : {}),
+          },
+          body: JSON.stringify({ taskId }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          stopPolling();
+          setGenError(data.error || 'Failed to poll music generation job.');
+          return;
+        }
+
+        if (data.status === 'succeeded') {
+          const audioUrl = Array.isArray(data.audioUrls) ? data.audioUrls[0] : '';
+          if (!audioUrl) {
+            stopPolling();
+            setGenError('Task completed without returning a downloadable audio URL.');
+            return;
+          }
+          setJobStage('Importing rendered audio into Studio timeline…');
+          const audioRes = await fetch(`/api/acemusic/audio?url=${encodeURIComponent(audioUrl)}`, {
+            headers: aceSessionId ? { Authorization: `Bearer ${aceSessionId}` } : {},
+          });
+          if (!audioRes.ok) {
+            stopPolling();
+            setGenError(`Audio download failed (HTTP ${audioRes.status}).`);
+            return;
+          }
+          const blob = await audioRes.blob();
+          const safeBase = modelLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 28) || 'music';
+          const file = new File([blob], `${safeBase}.${syncState.audioFormat}`, {
+            type: blob.type || `audio/${syncState.audioFormat}`,
+          });
+          await onImportAudioFile(file);
+          stopPolling();
+          onBackToStudio();
+          return;
+        }
+
+        if (data.status === 'failed') {
+          stopPolling();
+          setGenError(data.error || 'Upstream generation task failed.');
+          return;
+        }
+
+        setJobStage(
+          data.status === 'queued' ? `Queued on ${modelLabel}…` : `Rendering audio with ${modelLabel}…`
+        );
+        pollCloudMusicJob(taskId, modelLabel, attempts + 1);
+      } catch {
+        stopPolling();
+        setGenError('Lost connection while polling ACE Music task.');
+      }
+    }, 2500);
+  };
+
+  const tryDirectAceStepModel = async (
+    targetModel: SyncModelEntry,
+    promptText: string,
+    lyricsText: string
+  ): Promise<{ handled: boolean; error?: string }> => {
+    if (targetModel.protocol !== 'acestep-api' || !targetModel.endpointUrl) {
+      return {
+        handled: false,
+        error:
+          'Direct audio synthesis requires an ACE-Step Music API endpoint. Use Bundle to send your lyrics & prompt to acemusic.ai/create/.',
+      };
     }
 
-    const promptText = syncState.stylePrompt.trim() || syncState.moodTheme.trim();
-    const lyricsText = syncState.instrumental ? '[Instrumental]' : syncState.lyrics.trim();
-    if (!promptText && !lyricsText) {
-      setGenError('Enter a style prompt or lyrics before generating music.');
-      return;
+    const baseUrl = normalizeBaseForAceStep(targetModel.endpointUrl);
+    const token = resolveRuntimeToken(targetModel);
+    if (targetModel.requiresToken && !token) {
+      return {
+        handled: false,
+        error: `Re-enter the session API key for ${targetModel.name} in Settings → Models & Providers.`,
+      };
     }
 
-    const cfg = activeMusicModel.settings || {};
-    setBusyRole('music');
-    setJobStage(`Submitting job to ${activeMusicModel.name}…`);
+    const cfg = targetModel.settings || {};
+    setJobStage(`Submitting job to ${targetModel.name}…`);
 
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -462,7 +548,7 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
         method: 'POST',
         headers,
         body: JSON.stringify({
-          model: activeMusicModel.modelId,
+          model: targetModel.modelId,
           prompt: promptText,
           caption: promptText,
           lyrics: lyricsText,
@@ -480,9 +566,10 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
 
       const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       if (!res.ok) {
-        stopPolling();
-        setGenError(String(json.error || json.detail || json.message || `Server returned HTTP ${res.status}.`));
-        return;
+        return {
+          handled: false,
+          error: String(json.error || json.detail || json.message || `Server returned HTTP ${res.status}.`),
+        };
       }
 
       const immediateUrl = extractAudioUrlFromResponse(json, baseUrl);
@@ -490,35 +577,115 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
         setJobStage('Importing rendered audio into Studio timeline…');
         const audioRes = await fetch(immediateUrl, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
         if (!audioRes.ok) {
-          stopPolling();
-          setGenError(`Failed to fetch generated audio (HTTP ${audioRes.status}).`);
-          return;
+          return { handled: false, error: `Failed to fetch generated audio (HTTP ${audioRes.status}).` };
         }
         const blob = await audioRes.blob();
-        const safeBase = activeMusicModel.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 28) || 'music';
+        const safeBase = targetModel.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 28) || 'music';
         const file = new File([blob], `${safeBase}.${syncState.audioFormat}`, {
           type: blob.type || `audio/${syncState.audioFormat}`,
         });
         await onImportAudioFile(file);
         stopPolling();
         onBackToStudio();
-        return;
+        return { handled: true };
       }
 
       const dataObj = (json.data && typeof json.data === 'object' ? json.data : json) as Record<string, unknown>;
       const jobId = String(dataObj.job_id || dataObj.task_id || dataObj.id || '').trim();
       if (!jobId) {
-        stopPolling();
-        setGenError('Endpoint did not return a job_id or audio URL.');
-        return;
+        return { handled: false, error: 'Endpoint did not return a job_id or audio URL.' };
       }
 
-      setJobStage(`Job queued on ${activeMusicModel.name}. Waiting for audio…`);
-      pollMusicJob(baseUrl, jobId, activeMusicModel, token);
+      setJobStage(`Job queued on ${targetModel.name}. Waiting for audio…`);
+      pollMusicJob(baseUrl, jobId, targetModel, token);
+      return { handled: true };
     } catch {
-      stopPolling();
-      setGenError(`Could not reach ${baseUrl}. Make sure the server is running and allows browser CORS.`);
+      return {
+        handled: false,
+        error: `Could not reach ${baseUrl}. Make sure the server is running and allows browser CORS.`,
+      };
     }
+  };
+
+  const handleMakeMusic = async () => {
+    setGenError(null);
+    const promptText = syncState.stylePrompt.trim() || syncState.moodTheme.trim();
+    const lyricsText = syncState.instrumental ? '[Instrumental]' : syncState.lyrics.trim();
+    if (!promptText && !lyricsText) {
+      setGenError('Enter a style prompt or lyrics before generating music.');
+      return;
+    }
+
+    setBusyRole('music');
+
+    // Explicit pinned music model path
+    if (activeMusicModel) {
+      const attempt = await tryDirectAceStepModel(activeMusicModel, promptText, lyricsText);
+      if (!attempt.handled) {
+        stopPolling();
+        setGenError(attempt.error || 'Music generation failed.');
+      }
+      return;
+    }
+
+    // Auto-Route by Capability across configured local/custom ACE-Step models + ACE Music server router
+    const rankedLocal = rankMusicAutoCandidates(musicModels, (m) => Boolean(resolveRuntimeToken(m)));
+    let lastError: string | undefined;
+
+    for (const candidate of rankedLocal) {
+      const attempt = await tryDirectAceStepModel(candidate, promptText, lyricsText);
+      if (attempt.handled) return;
+      lastError = attempt.error;
+    }
+
+    if (aceMusicConnected) {
+      setJobStage('Auto-routing music generation via @alsania-io/ai-router…');
+      try {
+        const res = await fetch('/api/acemusic/generate', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(aceSessionId ? { Authorization: `Bearer ${aceSessionId}` } : {}),
+          },
+          body: JSON.stringify({
+            model: 'auto',
+            prompt: promptText,
+            lyrics: lyricsText,
+            instrumental: syncState.instrumental,
+            bpm: projectBpm,
+            keySignature: projectKey,
+            durationSeconds: syncState.durationSeconds,
+            language: syncState.language.slice(0, 2).toLowerCase(),
+            taskType: 'text2music',
+            audioFormat: syncState.audioFormat,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          taskId?: string;
+          model?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.taskId) {
+          stopPolling();
+          setGenError(data.error || lastError || 'Cloud music generation failed.');
+          return;
+        }
+        const modelLabel = data.model || 'ACE-Step XL';
+        setJobStage(`Auto-routed to ${modelLabel}. Waiting for audio…`);
+        pollCloudMusicJob(data.taskId, modelLabel);
+        return;
+      } catch {
+        stopPolling();
+        setGenError(lastError || 'Could not reach server ACE Music auto-router.');
+        return;
+      }
+    }
+
+    stopPolling();
+    setGenError(
+      lastError ||
+        'No music backend connected yet. Connect ACE Music / Ace Data Cloud or add an ACE-Step model in Settings → Models & Providers.'
+    );
   };
 
   const handleSaveSnapshot = () => {
@@ -752,23 +919,34 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
                   <div className="flex flex-wrap items-center gap-2">
                     <select
                       aria-label="Active lyrics model"
-                      value={syncState.activeLyricsModelId || lyricsModels[0]?.id || ''}
-                      disabled={lyricsModels.length === 0}
+                      value={
+                        syncState.activeLyricsModelId === '__auto__' && canAutoRoute
+                          ? '__auto__'
+                          : syncState.activeLyricsModelId ||
+                            lyricsModels[0]?.id ||
+                            (canAutoRoute ? '__auto__' : '')
+                      }
+                      disabled={lyricsModels.length === 0 && !canAutoRoute}
                       onChange={(e) => onUpdateSyncState({ activeLyricsModelId: e.target.value || null })}
                       className="max-w-[165px] rounded-md border border-[#2C3546] bg-[#121620] px-2 py-1 text-[11px] text-[#C5CCD8] outline-none disabled:opacity-50"
                     >
-                      {lyricsModels.length === 0 ? (
+                      {lyricsModels.length === 0 && !canAutoRoute ? (
                         <option value="">No lyrics model</option>
                       ) : (
-                        lyricsModels.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name} ·{' '}
-                            {formatModalityIoText(m.inputModalities, m.outputModalities, m.modelId, {
-                              providerId: m.byokProviderId,
-                              protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
-                            })}
-                          </option>
-                        ))
+                        <>
+                          {canAutoRoute && (
+                            <option value="__auto__">Auto-Route by Capability</option>
+                          )}
+                          {lyricsModels.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name} ·{' '}
+                              {formatModalityIoText(m.inputModalities, m.outputModalities, m.modelId, {
+                                providerId: m.byokProviderId,
+                                protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
+                              })}
+                            </option>
+                          ))}
+                        </>
                       )}
                     </select>
                     <button
@@ -915,23 +1093,34 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
                     <div className="flex items-center gap-1.5">
                       <select
                         aria-label="Active style prompt model"
-                        value={syncState.activeStyleModelId || styleModels[0]?.id || ''}
-                        disabled={styleModels.length === 0}
+                        value={
+                          syncState.activeStyleModelId === '__auto__' && canAutoRoute
+                            ? '__auto__'
+                            : syncState.activeStyleModelId ||
+                              styleModels[0]?.id ||
+                              (canAutoRoute ? '__auto__' : '')
+                        }
+                        disabled={styleModels.length === 0 && !canAutoRoute}
                         onChange={(e) => onUpdateSyncState({ activeStyleModelId: e.target.value || null })}
-                        className="max-w-[130px] rounded border border-[#2C3546] bg-[#121620] px-1.5 py-1 text-[10px] text-[#C5CCD8] outline-none disabled:opacity-50"
+                        className="max-w-[140px] rounded border border-[#2C3546] bg-[#121620] px-1.5 py-1 text-[10px] text-[#C5CCD8] outline-none disabled:opacity-50"
                       >
-                        {styleModels.length === 0 ? (
+                        {styleModels.length === 0 && !canAutoRoute ? (
                           <option value="">No style model</option>
                         ) : (
-                          styleModels.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name} ·{' '}
-                              {formatModalityIoText(m.inputModalities, m.outputModalities, m.modelId, {
-                                providerId: m.byokProviderId,
-                                protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
-                              })}
-                            </option>
-                          ))
+                          <>
+                            {canAutoRoute && (
+                              <option value="__auto__">Auto-Route</option>
+                            )}
+                            {styleModels.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.name} ·{' '}
+                                {formatModalityIoText(m.inputModalities, m.outputModalities, m.modelId, {
+                                  providerId: m.byokProviderId,
+                                  protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
+                                })}
+                              </option>
+                            ))}
+                          </>
                         )}
                       </select>
                       <button
@@ -959,24 +1148,24 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
                     <h2 className="text-xs font-semibold text-[#E6E9EF]">Music Output &amp; Sync</h2>
                     <select
                       aria-label="Active music generator model"
-                      value={syncState.activeMusicModelId || musicModels[0]?.id || ''}
-                      disabled={musicModels.length === 0}
+                      value={
+                        syncState.activeMusicModelId === '__auto__'
+                          ? '__auto__'
+                          : syncState.activeMusicModelId || musicModels[0]?.id || '__auto__'
+                      }
                       onChange={(e) => onUpdateSyncState({ activeMusicModelId: e.target.value || null })}
-                      className="max-w-[155px] rounded border border-[#2C3546] bg-[#121620] px-1.5 py-1 text-[10px] text-[#C5CCD8] outline-none disabled:opacity-50"
+                      className="max-w-[165px] rounded border border-[#2C3546] bg-[#121620] px-1.5 py-1 text-[10px] text-[#C5CCD8] outline-none"
                     >
-                      {musicModels.length === 0 ? (
-                        <option value="">No music model</option>
-                      ) : (
-                        musicModels.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name} ·{' '}
-                            {formatModalityIoText(m.inputModalities, m.outputModalities, m.modelId, {
-                              providerId: m.byokProviderId,
-                              protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
-                            })}
-                          </option>
-                        ))
-                      )}
+                      <option value="__auto__">Auto-Route by Capability</option>
+                      {musicModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name} ·{' '}
+                          {formatModalityIoText(m.inputModalities, m.outputModalities, m.modelId, {
+                            providerId: m.byokProviderId,
+                            protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
+                          })}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -1054,6 +1243,7 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
                 moodTheme={syncState.moodTheme}
                 bpm={projectBpm}
                 activeLyricsModel={activeLyricsModel}
+                canAutoRoute={canAutoRoute}
                 busyTask={busyTask}
                 aiOutput={aiOutput}
                 onRunAiTask={handleRunToolkitTask}

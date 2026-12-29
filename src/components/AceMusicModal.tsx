@@ -325,13 +325,20 @@ export const AceMusicModal: React.FC<AceMusicModalProps> = ({
     return Array.from(map.values());
   }, [catalogModels, localModels, status.models, mode]);
 
+  const isAutoModel = mode === 'cloud' && selectedModelId === 'auto';
   const activeModel = useMemo(
-    () => availableModels.find((m) => m.id === selectedModelId) || availableModels[0] || FALLBACK_XL_MODELS[0],
-    [availableModels, selectedModelId]
+    () =>
+      isAutoModel
+        ? availableModels[0] || FALLBACK_XL_MODELS[0]
+        : availableModels.find((m) => m.id === selectedModelId) ||
+          availableModels[0] ||
+          FALLBACK_XL_MODELS[0],
+    [availableModels, selectedModelId, isAutoModel]
   );
 
-  const isTurbo = activeModel.supportsCfg === false || isTurboModelId(activeModel.id);
+  const isTurbo = !isAutoModel && (activeModel.supportsCfg === false || isTurboModelId(activeModel.id));
   const supportsBaseTasks =
+    isAutoModel ||
     !activeModel.supportedTasks ||
     activeModel.supportedTasks.includes('cover') ||
     activeModel.id.toLowerCase().includes('base');
@@ -691,8 +698,8 @@ export const AceMusicModal: React.FC<AceMusicModalProps> = ({
     if (mode === 'web') return;
 
     setGenError(null);
-    const modelId = activeModel.id;
-    const modelLabel = activeModel.name.replace(/^ACE-Step\s*/i, '');
+    const modelId = isAutoModel ? 'auto' : activeModel.id;
+    const modelLabel = isAutoModel ? 'Auto-Route (ACE XL)' : activeModel.name.replace(/^ACE-Step\s*/i, '');
     const effectiveLyrics = instrumental ? '[Instrumental]' : lyrics.trim();
     const effectiveCfg = isTurbo ? 1.0 : guidanceScale;
 
@@ -1100,16 +1107,31 @@ export const AceMusicModal: React.FC<AceMusicModalProps> = ({
 
           {/* Model Picker: ACE-Step v1.5 XL Family */}
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-medium text-[#E6E9EF]">ACE-Step v1.5 XL Model</h3>
-              <span className="font-mono text-[10px] text-[#7F8B9F] tabular-nums">
-                {availableModels.length} available
-              </span>
+              <div className="flex items-center gap-2">
+                {mode === 'cloud' && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedModelId(isAutoModel ? availableModels[0]?.id || 'acestep-v15-xl-turbo' : 'auto')}
+                    className={`rounded border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                      isAutoModel
+                        ? 'border-emerald-500/70 bg-emerald-500/15 text-emerald-300'
+                        : 'border-[#2C3546] bg-[#141923] text-[#9AA6BA] hover:text-[#E6E9EF]'
+                    }`}
+                  >
+                    Auto-Route by Capability
+                  </button>
+                )}
+                <span className="font-mono text-[10px] text-[#7F8B9F] tabular-nums">
+                  {availableModels.length} available
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {availableModels.map((m) => {
-                const active = m.id === activeModel.id;
+                const active = !isAutoModel && m.id === activeModel.id;
                 const stepsLabel = m.defaultSteps ? `${m.defaultSteps} steps` : null;
                 const cfgLabel = m.supportsCfg === false ? 'CFG 1.0' : m.defaultGuidanceScale ? `CFG ${m.defaultGuidanceScale}` : null;
                 const ioLabel = formatModalityIoVerbose(

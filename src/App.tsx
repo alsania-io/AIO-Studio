@@ -2957,6 +2957,9 @@ export default function App() {
               selectedClip.notes.length > 0
           )}
           byokSessionId={byokSessionId}
+          canAutoRoute={byokVault.serverGeminiConfigured || byokVault.connections.length > 0}
+          aceSessionId={aceSessionId}
+          aceMusicConnected={aceMusicStatus.connected}
           onOpenSettings={() => setActiveView('settings')}
           onOpenAceMusicPage={() => setActiveView('acemusic')}
           onBackToStudio={() => setActiveView('studio')}

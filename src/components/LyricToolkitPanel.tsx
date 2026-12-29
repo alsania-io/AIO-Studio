@@ -28,6 +28,7 @@ interface LyricToolkitPanelProps {
   moodTheme: string;
   bpm: number;
   activeLyricsModel: SyncModelEntry | null;
+  canAutoRoute?: boolean;
   busyTask: ToolkitTask | null;
   aiOutput: { task: ToolkitTask; text: string } | null;
   onRunAiTask: (task: ToolkitTask, prompt: string) => void;
@@ -55,6 +56,7 @@ export const LyricToolkitPanel: React.FC<LyricToolkitPanelProps> = ({
   moodTheme,
   bpm,
   activeLyricsModel,
+  canAutoRoute = false,
   busyTask,
   aiOutput,
   onRunAiTask,
@@ -169,6 +171,10 @@ export const LyricToolkitPanel: React.FC<LyricToolkitPanelProps> = ({
           {activeLyricsModel ? (
             <span className="truncate max-w-[180px] text-[11px] text-emerald-400 font-mono">
               {activeLyricsModel.name}
+            </span>
+          ) : canAutoRoute ? (
+            <span className="truncate max-w-[180px] text-[11px] text-emerald-400 font-mono">
+              Auto-Route (Capability)
             </span>
           ) : (
             <button
@@ -472,7 +478,7 @@ export const LyricToolkitPanel: React.FC<LyricToolkitPanelProps> = ({
         {/* TAB 3: HOOKS & POLISH (AI Lyric Doctor) */}
         {tab === 'hooks' && (
           <div className="space-y-4">
-            {!activeLyricsModel && (
+            {!activeLyricsModel && !canAutoRoute && (
               <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-200 space-y-2">
                 <p>Configure a Lyrics model in Settings to run AI hook generation, polishing, critique, and section writing.</p>
                 <button
