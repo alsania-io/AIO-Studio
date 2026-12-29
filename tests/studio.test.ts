@@ -52,7 +52,23 @@ import {
 } from '../src/types/settingsBackup.ts';
 import { DEFAULT_STUDIO_PREFERENCES } from '../src/types/library.ts';
 import { DEFAULT_STUDIO_SYNC_STATE } from '../src/types/studioSync.ts';
-import { SERVER_GEMINI_SELECTION } from '../src/types/byok.ts';
+import {
+  AUTO_ROUTER_SELECTION,
+  SERVER_GEMINI_SELECTION,
+  getAvailableModelSelections,
+} from '../src/types/byok.ts';
+import {
+  BaseProvider,
+  ProviderError,
+  type ProviderModel,
+  type UnifiedRequest,
+  type UnifiedResponse,
+} from '@alsania-io/ai-router';
+import {
+  StudioAiRouterEngine,
+  capabilitiesForTask,
+  inferRouterCapabilities,
+} from '../server/aiRouter.ts';
 
 test('MIDI pitch and frequency conversion round-trips accurately', () => {
   assert.equal(Math.round(midiToFrequency(69)), 440);
@@ -1103,5 +1119,319 @@ test('Termux local server defaults to loopback, blocks traversal, and serves SPA
     fsMod.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+import {
+  formatModalityIoText,
+  formatModalityIoVerbose,
+  matchesModalitySearch,
+  matchesModelFilter,
+  summarizeAvailableModalities,
+} from '../src/utils/modelModalities.ts';
+
+test('BYOK model normalizer enriches OpenRouter, Gemini, and OpenAI models with input/output formats', () => {
+  const openrouterModels = normalizeByokModels('openrouter', {
+    data: [
+      {
+        id: 'anthropic/claude-3.7-sonnet',
+        name: 'Claude 3.7 Sonnet',
+        architecture: {
+          input_modalities: ['text', 'image'],
+          output_modalities: ['text'],
+        },
+        context_length: 200000,
+      },
+      {
+        id: 'black-forest-labs/flux.1-pro',
+        architecture: {
+          modality: 'text->image',
+        },
+      },
+    ],
+  });
+  const claude = openrouterModels.find((m) => m.id === 'anthropic/claude-3.7-sonnet');
+  const flux = openrouterModels.find((m) => m.id === 'black-forest-labs/flux.1-pro');
+  assert.deepEqual(claude?.inputModalities, ['text', 'image']);
+  assert.deepEqual(claude?.outputModalities, ['text']);
+  assert.deepEqual(flux?.inputModalities, ['text']);
+  assert.deepEqual(flux?.outputModalities, ['image']);
+
+  const geminiModels = normalizeByokModels('gemini', {
+    models: [
+      {
+        name: 'models/gemini-2.5-flash',
+        displayName: 'Gemini 2.5 Flash',
+        supportedGenerationMethods: ['generateContent'],
+      },
+      {
+        name: 'models/gemini-2.5-flash-image',
+        displayName: 'Gemini 2.5 Flash Image',
+        supportedGenerationMethods: ['generateContent'],
+      },
+    ],
+  });
+  assert.deepEqual(
+    geminiModels.find((m) => m.id === 'gemini-2.5-flash')?.inputModalities,
+    ['text', 'image', 'audio', 'video']
+  );
+  assert.deepEqual(
+    geminiModels.find((m) => m.id === 'gemini-2.5-flash-image')?.outputModalities,
+    ['text', 'image']
+  );
+
+  const openaiModels = normalizeByokModels('openai', {
+    data: [
+      { id: 'gpt-4o-mini' },
+      { id: 'gpt-4o-audio-preview' },
+      { id: 'gpt-3.5-turbo' },
+    ],
+  });
+  assert.deepEqual(openaiModels.find((m) => m.id === 'gpt-4o-mini')?.inputModalities, ['text', 'image']);
+  assert.deepEqual(openaiModels.find((m) => m.id === 'gpt-4o-audio-preview')?.outputModalities, ['text', 'audio']);
+  assert.deepEqual(openaiModels.find((m) => m.id === 'gpt-3.5-turbo')?.inputModalities, ['text']);
+});
+
+test('Studio Sync normalizer and state parser extract and sanitize Ollama, OpenAI-compat, and ACE-Step I/O modalities', () => {
+  const ollama = normalizeDiscoveredModels('ollama', {
+    models: [
+      { name: 'llava:13b', details: { families: ['llama', 'clip'] } },
+      { name: 'llama3.2:latest', details: { families: ['llama'] } },
+    ],
+  });
+  assert.deepEqual(ollama[0].inputModalities, ['text', 'image']);
+  assert.deepEqual(ollama[0].outputModalities, ['text']);
+  assert.deepEqual(ollama[1].inputModalities, ['text']);
+
+  const ace = normalizeDiscoveredModels('acestep-api', {
+    data: [{ id: 'acestep-v15-xl-base' }, { id: 'acestep-v15-xl-turbo' }],
+  });
+  assert.deepEqual(ace[0].inputModalities, ['text', 'audio']);
+  assert.deepEqual(ace[0].outputModalities, ['audio']);
+  assert.deepEqual(ace[1].inputModalities, ['text']);
+  assert.deepEqual(ace[1].outputModalities, ['audio']);
+
+  const parsed = parseStudioSyncState({
+    models: [
+      {
+        id: 'm1',
+        name: 'Vision Model',
+        modelId: 'custom-vl',
+        source: 'local',
+        protocol: 'openai-compat',
+        capabilities: ['lyrics'],
+        inputModalities: ['text', 'vision', 'bogus-modality'],
+        outputModalities: ['text', 'invalid'],
+      },
+    ],
+  });
+  assert.deepEqual(parsed.models[0].inputModalities, ['text', 'image']);
+  assert.deepEqual(parsed.models[0].outputModalities, ['text']);
+  assert.equal(formatModalityIoText(['text', 'image'], ['text']), 'Text + Image → Text');
+  assert.equal(formatModalityIoVerbose(['text', 'audio'], ['audio']), 'In: Text, Audio · Out: Audio');
+  assert.equal(matchesModalitySearch(['text', 'image'], ['text'], 'image'), true);
+  assert.equal(matchesModalitySearch(['text'], ['text'], 'video'), false);
+});
+
+test('matchesModelFilter supports modality buttons, in/out direction, arrow syntax, and summarizeAvailableModalities', () => {
+  const catalog = [
+    {
+      id: 'openai/gpt-4o',
+      name: 'GPT-4o',
+      inputModalities: ['text', 'image'] as const,
+      outputModalities: ['text'] as const,
+    },
+    {
+      id: 'black-forest-labs/flux.1-pro',
+      name: 'FLUX.1 Pro',
+      inputModalities: ['text'] as const,
+      outputModalities: ['image'] as const,
+    },
+    {
+      id: 'acestep-v15-xl-turbo',
+      name: 'ACE-Step 1.5 XL Turbo',
+      inputModalities: ['text'] as const,
+      outputModalities: ['audio'] as const,
+    },
+    {
+      id: 'google/veo-3',
+      name: 'Veo 3',
+      inputModalities: ['text', 'image'] as const,
+      outputModalities: ['video'] as const,
+    },
+  ];
+
+  // Image modality with direction filtering
+  const anyImage = catalog.filter((m) =>
+    matchesModelFilter(m, { modality: 'image', direction: 'any' })
+  );
+  assert.deepEqual(
+    anyImage.map((m) => m.id),
+    ['openai/gpt-4o', 'black-forest-labs/flux.1-pro', 'google/veo-3']
+  );
+
+  const outImage = catalog.filter((m) =>
+    matchesModelFilter(m, { modality: 'image', direction: 'output' })
+  );
+  assert.deepEqual(outImage.map((m) => m.id), ['black-forest-labs/flux.1-pro']);
+
+  const inImage = catalog.filter((m) =>
+    matchesModelFilter(m, { modality: 'image', direction: 'input' })
+  );
+  assert.deepEqual(inImage.map((m) => m.id), ['openai/gpt-4o', 'google/veo-3']);
+
+  // Arrow query syntax + multi-token AND filtering
+  const textToAudio = catalog.filter((m) =>
+    matchesModelFilter(m, { query: 'text->audio turbo' })
+  );
+  assert.deepEqual(textToAudio.map((m) => m.id), ['acestep-v15-xl-turbo']);
+
+  // Prefixed out:video syntax
+  const outVideo = catalog.filter((m) => matchesModelFilter(m, { query: 'out:video' }));
+  assert.deepEqual(outVideo.map((m) => m.id), ['google/veo-3']);
+
+  // Modality summary counts
+  const summary = summarizeAvailableModalities(catalog);
+  assert.equal(summary.total, 4);
+  assert.equal(summary.counts.text, 4);
+  assert.equal(summary.counts.image, 3);
+  assert.equal(summary.counts.audio, 1);
+  assert.equal(summary.counts.video, 1);
+});
+
+test('aiRouter infers capabilities accurately from models and I/O modalities', () => {
+  assert.deepEqual(capabilitiesForTask('compose'), ['text', 'structured_output']);
+  assert.deepEqual(capabilitiesForTask('lyrics-json'), ['text', 'structured_output']);
+  assert.deepEqual(capabilitiesForTask('toolkit', 'critique'), ['text', 'reasoning']);
+  assert.deepEqual(capabilitiesForTask('toolkit', 'hooks'), ['text']);
+  assert.deepEqual(capabilitiesForTask('style'), ['text']);
+
+  const gpt4oCaps = inferRouterCapabilities('gpt-4o', {
+    inputModalities: ['text', 'image'],
+    outputModalities: ['text'],
+    providerId: 'openai',
+  });
+  assert.equal(gpt4oCaps.includes('text'), true);
+  assert.equal(gpt4oCaps.includes('structured_output'), true);
+  assert.equal(gpt4oCaps.includes('vision'), true);
+  assert.equal(gpt4oCaps.includes('reasoning'), true);
+
+  // Audio-only TTS and image-gen models must not be picked for text / structured_output
+  const ttsCaps = inferRouterCapabilities('tts-1', {
+    inputModalities: ['text'],
+    outputModalities: ['audio'],
+    providerId: 'openai',
+  });
+  assert.equal(ttsCaps.includes('text'), false);
+  assert.equal(ttsCaps.includes('structured_output'), false);
+  assert.equal(ttsCaps.includes('text_to_speech'), true);
+
+  const imgCaps = inferRouterCapabilities('dall-e-3', {
+    inputModalities: ['text'],
+    outputModalities: ['image'],
+    providerId: 'openai',
+  });
+  assert.equal(imgCaps.includes('text'), false);
+  assert.equal(imgCaps.includes('image_gen'), true);
+
+  const realtimeCaps = inferRouterCapabilities('gpt-4o-realtime-preview', {
+    inputModalities: ['text', 'audio'],
+    outputModalities: ['text', 'audio'],
+    providerId: 'openai',
+  });
+  assert.equal(realtimeCaps.includes('text'), false);
+});
+
+test('StudioAiRouterEngine auto-routes by capability, fails over on rate-limit, and exposes Auto-Route selection', async () => {
+  class MockFlakyAdapter extends BaseProvider {
+    private readonly mode: 'fail-429' | 'succeed';
+    constructor(
+      id: string,
+      confidence: 'live_console' | 'official',
+      models: ProviderModel[],
+      mode: 'fail-429' | 'succeed'
+    ) {
+      super({
+        id,
+        name: id,
+        base_url: 'https://mock.local',
+        auth: 'api_key',
+        limit_scope: 'account',
+        openai_compatible: true,
+        confidence,
+        models,
+      });
+      this.mode = mode;
+    }
+
+    async invoke(
+      _request: UnifiedRequest,
+      model: ProviderModel
+    ): Promise<UnifiedResponse<{ text: string }>> {
+      if (this.mode === 'fail-429') {
+        throw new ProviderError('Rate limited upstream HTTP 429', 429, 5000);
+      }
+      return {
+        servedBy: { provider: this.config.id, model: model.id },
+        data: { text: `ok:${this.config.id}:${model.id}` },
+      };
+    }
+  }
+
+  const engine = new StudioAiRouterEngine(
+    () => null,
+    () => [
+      new MockFlakyAdapter(
+        'primary-flaky',
+        'live_console',
+        [{ id: 'gpt-4o', capabilities: ['text', 'structured_output', 'reasoning'] }],
+        'fail-429'
+      ),
+      new MockFlakyAdapter(
+        'backup-healthy',
+        'official',
+        [{ id: 'llama-3.3-70b', capabilities: ['text', 'structured_output'] }],
+        'succeed'
+      ),
+    ]
+  );
+
+  // Even when requesting reasoning + text, engine fails over from primary-flaky (429) to backup-healthy
+  // and falls back gracefully if no healthy reasoning model remains.
+  const res = await engine.routeTask({
+    capabilities: ['text', 'structured_output'],
+    systemPrompt: 'sys',
+    userPrompt: 'usr',
+    preferredProvider: 'auto',
+    allowFailover: true,
+  });
+
+  assert.equal(res.autoRouted, true);
+  assert.equal(res.servedBy.provider, 'backup-healthy');
+  assert.equal(res.servedBy.model, 'llama-3.3-70b');
+  assert.equal(res.text, 'ok:backup-healthy:llama-3.3-70b');
+
+  // Reasoning task when only backup-healthy has no 'reasoning' cap and primary-flaky is quota-exhausted
+  const status = engine.getStatus(null);
+  assert.equal(status.package, '@alsania-io/ai-router');
+  assert.equal(status.providersAvailable.length, 2);
+
+  // Verify Auto-Route selection prepends when serverGeminiConfigured or BYOK connection exists
+  const emptySelections = getAvailableModelSelections({
+    providers: [],
+    connections: [],
+    serverGeminiConfigured: false,
+  });
+  assert.equal(emptySelections.length, 0);
+
+  const serverSelections = getAvailableModelSelections({
+    providers: [],
+    connections: [],
+    serverGeminiConfigured: true,
+  });
+  assert.equal(serverSelections[0]?.providerId, AUTO_ROUTER_SELECTION.providerId);
+  assert.equal(serverSelections[1]?.providerId, SERVER_GEMINI_SELECTION.providerId);
+});
+
+
+
 
 

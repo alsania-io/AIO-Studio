@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import {
   ActiveAiModelSelection,
+  AUTO_ROUTER_SELECTION,
   ByokProviderId,
   ByokVaultState,
   SERVER_GEMINI_SELECTION,
@@ -45,6 +46,16 @@ import {
   sanitizeEndpointUrl,
 } from '../types/studioSync';
 import { generateId } from '../utils/music';
+import {
+  ModelModalityDirection,
+  ModelModalityFilter,
+  formatModalityIoText,
+  formatModalityIoVerbose,
+  matchesModelFilter,
+  resolveModelModalities,
+  summarizeAvailableModalities,
+} from '../utils/modelModalities';
+import { ModelFilterBar } from './ModelFilterBar';
 import { SettingsExtraPanels, SettingsExtraPanelsProps } from './SettingsExtraPanels';
 import { SecretStorePanel, SecretStorePanelProps } from './SecretStorePanel';
 import { UpsertSecretInput } from '../types/secretStore';
@@ -165,7 +176,27 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [vaultRefreshing, setVaultRefreshing] = useState<ByokProviderId | 'all' | null>(null);
   const [expandedVaultProvider, setExpandedVaultProvider] = useState<ByokProviderId | null>(null);
   const [vaultSearch, setVaultSearch] = useState('');
+  const [vaultModality, setVaultModality] = useState<ModelModalityFilter>('all');
+  const [vaultDirection, setVaultDirection] = useState<ModelModalityDirection>('any');
   const [vaultError, setVaultError] = useState<string | null>(null);
+
+  // --- Connected Model Roster & Provider Dropdown Filters ---
+  const [rosterSearch, setRosterSearch] = useState('');
+  const [rosterModality, setRosterModality] = useState<ModelModalityFilter>('all');
+  const [rosterDirection, setRosterDirection] = useState<ModelModalityDirection>('any');
+  const [rosterSource, setRosterSource] = useState<'all' | 'local' | 'byok' | 'server-gemini'>('all');
+  const [rosterCapability, setRosterCapability] = useState<'all' | SyncCapability>('all');
+
+  const [providerGroupFilters, setProviderGroupFilters] = useState<
+    Record<string, { query: string; modality: ModelModalityFilter; direction: ModelModalityDirection }>
+  >({});
+
+  const [localFilterQuery, setLocalFilterQuery] = useState('');
+  const [localFilterModality, setLocalFilterModality] = useState<ModelModalityFilter>('all');
+  const [localFilterDirection, setLocalFilterDirection] = useState<ModelModalityDirection>('any');
+
+  const [composeRoleQuery, setComposeRoleQuery] = useState('');
+  const [composeRoleModality, setComposeRoleModality] = useState<ModelModalityFilter>('all');
 
   const allVaultSelections = useMemo(() => getAvailableModelSelections(byokVault), [byokVault]);
   const connectionMap = useMemo(
@@ -199,7 +230,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         subtitle: `Session vault · ${conn.keyPreview}`,
         kind: 'vault-byok',
         vaultProviderId: conn.providerId,
-        models: conn.models.map((m) => ({ id: m.id, name: m.name })),
+        models: conn.models.map((m) => {
+          const mod = resolveModelModalities(m.inputModalities, m.outputModalities, m.id, {
+            providerId: conn.providerId,
+            protocol: meta?.protocol,
+          });
+          return {
+            id: m.id,
+            name: m.name,
+            contextLength: m.contextLength,
+            inputModalities: mod.inputModalities,
+            outputModalities: mod.outputModalities,
+          };
+        }),
         defaultCaps: ['lyrics', 'style'],
       });
     }
@@ -210,7 +253,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         label: 'Server Gemini',
         subtitle: 'Server secret configured',
         kind: 'server-gemini',
-        models: [{ id: 'gemini-helium', name: 'gemini-helium' }],
+        models: [
+          {
+            id: 'gemini-helium',
+            name: 'gemini-helium',
+            inputModalities: SERVER_GEMINI_SELECTION.inputModalities,
+            outputModalities: SERVER_GEMINI_SELECTION.outputModalities,
+          },
+        ],
         defaultCaps: ['lyrics', 'style'],
       });
     }
@@ -221,6 +271,52 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const lyricsModels = useMemo(() => syncState.models.filter((m) => m.capabilities.includes('lyrics')), [syncState.models]);
   const styleModels = useMemo(() => syncState.models.filter((m) => m.capabilities.includes('style')), [syncState.models]);
   const musicModels = useMemo(() => syncState.models.filter((m) => m.capabilities.includes('music')), [syncState.models]);
+
+  const rosterSummary = useMemo(
+    () =>
+      summarizeAvailableModalities(syncState.models, (m) => ({
+        providerId: (m as SyncModelEntry).byokProviderId,
+        protocol:
+          (m as SyncModelEntry).protocol === 'acestep-api'
+            ? 'acestep'
+            : (m as SyncModelEntry).protocol,
+      })),
+    [syncState.models]
+  );
+
+  const filteredRosterModels = useMemo(() => {
+    return syncState.models.filter((m) => {
+      if (rosterSource !== 'all' && m.source !== rosterSource) return false;
+      if (rosterCapability !== 'all' && !m.capabilities.includes(rosterCapability)) return false;
+      return matchesModelFilter(
+        m,
+        {
+          query: rosterSearch,
+          modality: rosterModality,
+          direction: rosterDirection,
+        },
+        {
+          providerId: m.byokProviderId,
+          protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
+        }
+      );
+    });
+  }, [syncState.models, rosterSource, rosterCapability, rosterSearch, rosterModality, rosterDirection]);
+
+  const rosterFiltersActive =
+    Boolean(rosterSearch.trim()) ||
+    rosterModality !== 'all' ||
+    rosterDirection !== 'any' ||
+    rosterSource !== 'all' ||
+    rosterCapability !== 'all';
+
+  const resetRosterFilters = () => {
+    setRosterSearch('');
+    setRosterModality('all');
+    setRosterDirection('any');
+    setRosterSource('all');
+    setRosterCapability('all');
+  };
 
   const resolveRuntimeToken = (model: SyncModelEntry): string => {
     if (model.customProviderId) {
@@ -316,6 +412,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       return;
     }
 
+    const matchedLocal = localDiscovered.find((d) => d.id === cleanedModelId);
+    const localModalities = resolveModelModalities(
+      matchedLocal?.inputModalities,
+      matchedLocal?.outputModalities,
+      cleanedModelId,
+      { protocol: localProtocol === 'acestep-api' ? 'acestep' : localProtocol }
+    );
+
     const entry: SyncModelEntry = {
       id: generateId('syncm'),
       name: localDisplayName.trim() || cleanedModelId,
@@ -324,6 +428,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       protocol: localProtocol,
       endpointUrl: cleanUrl,
       capabilities: [...localCaps],
+      inputModalities: localModalities.inputModalities,
+      outputModalities: localModalities.outputModalities,
       settings: clampLocalSettings(localSettings),
       addedAt: Date.now(),
     };
@@ -463,8 +569,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     onUpdateSyncState(patch);
   };
 
-  const handleAddModelFromProviderGroup = (group: ProviderDropdownGroup) => {
-    const selectedId = providerSelectedModel[group.key] || group.models[0]?.id;
+  const handleAddModelFromProviderGroup = (
+    group: ProviderDropdownGroup,
+    overrideSelectedId?: string
+  ) => {
+    const selectedId = overrideSelectedId || providerSelectedModel[group.key] || group.models[0]?.id;
     const modelObj = group.models.find((m) => m.id === selectedId) || group.models[0];
     if (!modelObj) return;
     const caps = providerSelectedCaps[group.key] || group.defaultCaps;
@@ -472,6 +581,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       setByokError('Select at least one capability before adding a model.');
       return;
     }
+
+    const resolvedGroupModalities = resolveModelModalities(
+      modelObj.inputModalities,
+      modelObj.outputModalities,
+      modelObj.id,
+      {
+        providerId: group.vaultProviderId,
+        protocol:
+          group.customProvider?.protocol === 'acestep-api'
+            ? 'acestep'
+            : group.customProvider?.protocol,
+      }
+    );
 
     let entry: SyncModelEntry;
     if (group.kind === 'custom-byok' && group.customProvider) {
@@ -486,6 +608,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         customProviderId: cp.id,
         requiresToken: true,
         capabilities: [...caps],
+        inputModalities: resolvedGroupModalities.inputModalities,
+        outputModalities: resolvedGroupModalities.outputModalities,
         settings:
           cp.protocol === 'acestep-api'
             ? { ...DEFAULT_LOCAL_MUSIC_SETTINGS }
@@ -501,6 +625,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         protocol: 'byok-proxy',
         byokProviderId: group.vaultProviderId,
         capabilities: [...caps],
+        inputModalities: resolvedGroupModalities.inputModalities,
+        outputModalities: resolvedGroupModalities.outputModalities,
         addedAt: Date.now(),
       };
     } else {
@@ -511,6 +637,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         source: 'server-gemini',
         protocol: 'byok-proxy',
         capabilities: [...caps],
+        inputModalities: resolvedGroupModalities.inputModalities,
+        outputModalities: resolvedGroupModalities.outputModalities,
         addedAt: Date.now(),
       };
     }
@@ -1102,26 +1230,97 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     <p className="text-xs text-amber-300 leading-relaxed">{localScanError}</p>
                   )}
 
-                  {localDiscovered.length > 0 && (
-                    <label className="block space-y-1.5 text-xs">
-                      <span className="font-medium text-emerald-300">
-                        Installed Models ({localDiscovered.length})
-                      </span>
-                      <select
-                        value={localModelId}
-                        onChange={(e) => {
-                          setLocalModelId(e.target.value);
-                          const match = localDiscovered.find((d) => d.id === e.target.value);
-                          if (match) setLocalDisplayName(match.name);
-                        }}
-                        className="w-full rounded-md border border-emerald-500/40 bg-[#0B0D11] px-3 py-2 font-mono text-xs text-[#E6E9EF] outline-none"
-                      >
-                        {localDiscovered.map((d) => (
-                          <option key={d.id} value={d.id}>{d.name}</option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
+                  {localDiscovered.length > 0 && (() => {
+                    const localProto = localProtocol === 'acestep-api' ? 'acestep' : localProtocol;
+                    const localSummary = summarizeAvailableModalities(localDiscovered, () => ({
+                      protocol: localProto,
+                    }));
+                    const filteredLocalDiscovered = localDiscovered.filter((d) =>
+                      matchesModelFilter(
+                        d,
+                        {
+                          query: localFilterQuery,
+                          modality: localFilterModality,
+                          direction: localFilterDirection,
+                        },
+                        { protocol: localProto }
+                      )
+                    );
+                    const effectiveLocalValue = filteredLocalDiscovered.some((d) => d.id === localModelId)
+                      ? localModelId
+                      : filteredLocalDiscovered[0]?.id || '';
+                    const activeLocal =
+                      filteredLocalDiscovered.find((d) => d.id === effectiveLocalValue) ||
+                      filteredLocalDiscovered[0];
+
+                    return (
+                      <div className="space-y-2 rounded-lg border border-[#222938] bg-[#0E121B] p-3 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-emerald-300">
+                            Installed Models ({localDiscovered.length})
+                          </span>
+                        </div>
+                        {localDiscovered.length > 5 && (
+                          <ModelFilterBar
+                            compact
+                            query={localFilterQuery}
+                            onQueryChange={setLocalFilterQuery}
+                            modality={localFilterModality}
+                            onModalityChange={setLocalFilterModality}
+                            direction={localFilterDirection}
+                            onDirectionChange={setLocalFilterDirection}
+                            totalCount={localDiscovered.length}
+                            filteredCount={filteredLocalDiscovered.length}
+                            summary={localSummary}
+                            placeholder="Filter discovered local models…"
+                            ariaLabel="Filter installed local models"
+                            onReset={() => {
+                              setLocalFilterQuery('');
+                              setLocalFilterModality('all');
+                              setLocalFilterDirection('any');
+                            }}
+                          />
+                        )}
+                        <select
+                          aria-label="Installed local models"
+                          value={effectiveLocalValue}
+                          disabled={filteredLocalDiscovered.length === 0}
+                          onChange={(e) => {
+                            setLocalModelId(e.target.value);
+                            const match = filteredLocalDiscovered.find((d) => d.id === e.target.value);
+                            if (match) setLocalDisplayName(match.name);
+                          }}
+                          className="w-full rounded-md border border-emerald-500/40 bg-[#0B0D11] px-3 py-2 font-mono text-xs text-[#E6E9EF] outline-none disabled:opacity-50"
+                        >
+                          {filteredLocalDiscovered.length === 0 ? (
+                            <option value="">No installed models match filters</option>
+                          ) : (
+                            filteredLocalDiscovered.map((d) => (
+                              <option key={d.id} value={d.id}>
+                                {d.name} ·{' '}
+                                {formatModalityIoText(d.inputModalities, d.outputModalities, d.id, {
+                                  protocol: localProto,
+                                })}
+                              </option>
+                            ))
+                          )}
+                        </select>
+                        {activeLocal && (
+                          <div className="font-mono text-[10px] text-[#8B95A7] tabular-nums">
+                            {formatModalityIoVerbose(
+                              activeLocal.inputModalities,
+                              activeLocal.outputModalities,
+                              activeLocal.id,
+                              { protocol: localProto }
+                            )}
+                            {activeLocal.contextLength
+                              ? ` · ${Math.round(activeLocal.contextLength / 1000)}k ctx`
+                              : ''}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label className="space-y-1.5 text-xs">
@@ -1291,10 +1490,46 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   ) : (
                     <div className="divide-y divide-[#222938]">
                       {byokProviderGroups.map((group) => {
-                        const selectedModel = providerSelectedModel[group.key] || group.models[0]?.id || '';
-                        const selectedCaps = providerSelectedCaps[group.key] || group.defaultCaps;
                         const cp = group.customProvider;
                         const missingKey = cp ? !(runtimeTokens[providerTokenKey(cp.id)] || '').trim() : false;
+                        const groupProto =
+                          group.customProvider?.protocol === 'acestep-api'
+                            ? 'acestep'
+                            : group.customProvider?.protocol;
+                        const gFilter = providerGroupFilters[group.key] || {
+                          query: '',
+                          modality: 'all' as ModelModalityFilter,
+                          direction: 'any' as ModelModalityDirection,
+                        };
+                        const setGroupFilter = (
+                          patch: Partial<{
+                            query: string;
+                            modality: ModelModalityFilter;
+                            direction: ModelModalityDirection;
+                          }>
+                        ) =>
+                          setProviderGroupFilters((prev) => ({
+                            ...prev,
+                            [group.key]: {
+                              ...(prev[group.key] || { query: '', modality: 'all', direction: 'any' }),
+                              ...patch,
+                            },
+                          }));
+                        const groupSummary = summarizeAvailableModalities(group.models, () => ({
+                          providerId: group.vaultProviderId,
+                          protocol: groupProto,
+                        }));
+                        const filteredGroupModels = group.models.filter((m) =>
+                          matchesModelFilter(m, gFilter, {
+                            providerId: group.vaultProviderId,
+                            protocol: groupProto,
+                          })
+                        );
+                        const rawSelected = providerSelectedModel[group.key];
+                        const selectedModel = filteredGroupModels.some((m) => m.id === rawSelected)
+                          ? rawSelected
+                          : filteredGroupModels[0]?.id || '';
+                        const selectedCaps = providerSelectedCaps[group.key] || group.defaultCaps;
 
                         return (
                           <div key={group.key} className="py-4 first:pt-0 last:pb-0 space-y-2.5">
@@ -1341,28 +1576,83 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                               />
                             )}
 
+                            {group.models.length > 5 && (
+                              <ModelFilterBar
+                                compact
+                                query={gFilter.query}
+                                onQueryChange={(q) => setGroupFilter({ query: q })}
+                                modality={gFilter.modality}
+                                onModalityChange={(mod) => setGroupFilter({ modality: mod })}
+                                direction={gFilter.direction}
+                                onDirectionChange={(dir) => setGroupFilter({ direction: dir })}
+                                totalCount={group.models.length}
+                                filteredCount={filteredGroupModels.length}
+                                summary={groupSummary}
+                                placeholder={`Filter ${group.label} models or formats…`}
+                                ariaLabel={`Filter ${group.label} models`}
+                                onReset={() =>
+                                  setGroupFilter({ query: '', modality: 'all', direction: 'any' })
+                                }
+                              />
+                            )}
+
                             <div className="flex gap-2">
                               <select
                                 value={selectedModel}
+                                disabled={filteredGroupModels.length === 0}
                                 onChange={(e) =>
                                   setProviderSelectedModel((prev) => ({ ...prev, [group.key]: e.target.value }))
                                 }
                                 aria-label={`Select model from ${group.label}`}
-                                className="min-w-0 flex-1 rounded-md border border-[#2C3546] bg-[#0B0D11] px-2.5 py-1.5 font-mono text-xs text-[#E6E9EF] outline-none focus:border-emerald-500"
+                                className="min-w-0 flex-1 rounded-md border border-[#2C3546] bg-[#0B0D11] px-2.5 py-1.5 font-mono text-xs text-[#E6E9EF] outline-none focus:border-emerald-500 disabled:opacity-50"
                               >
-                                {group.models.map((m) => (
-                                  <option key={m.id} value={m.id}>{m.name}</option>
-                                ))}
+                                {filteredGroupModels.length === 0 ? (
+                                  <option value="">No models match filters</option>
+                                ) : (
+                                  filteredGroupModels.map((m) => (
+                                    <option key={m.id} value={m.id}>
+                                      {m.name} ·{' '}
+                                      {formatModalityIoText(m.inputModalities, m.outputModalities, m.id, {
+                                        providerId: group.vaultProviderId,
+                                        protocol: groupProto,
+                                      })}
+                                    </option>
+                                  ))
+                                )}
                               </select>
                               <button
                                 type="button"
-                                onClick={() => handleAddModelFromProviderGroup(group)}
-                                className="inline-flex items-center gap-1 rounded-md bg-[#1C2636] border border-[#2C3546] px-3 py-1.5 text-xs font-medium text-[#E6E9EF] hover:border-emerald-500/60 hover:text-white whitespace-nowrap shrink-0"
+                                disabled={filteredGroupModels.length === 0}
+                                onClick={() => handleAddModelFromProviderGroup(group, selectedModel)}
+                                className="inline-flex items-center gap-1 rounded-md bg-[#1C2636] border border-[#2C3546] px-3 py-1.5 text-xs font-medium text-[#E6E9EF] hover:border-emerald-500/60 hover:text-white disabled:opacity-45 whitespace-nowrap shrink-0"
                               >
                                 <Plus className="h-3.5 w-3.5 text-emerald-400" />
                                 Add
                               </button>
                             </div>
+
+                            {(() => {
+                              const currentModelObj =
+                                filteredGroupModels.find((m) => m.id === selectedModel) ||
+                                filteredGroupModels[0];
+                              if (!currentModelObj) return null;
+                              return (
+                                <div className="font-mono text-[10px] text-[#8B95A7] tabular-nums truncate">
+                                  {formatModalityIoVerbose(
+                                    currentModelObj.inputModalities,
+                                    currentModelObj.outputModalities,
+                                    currentModelObj.id,
+                                    {
+                                      providerId: group.vaultProviderId,
+                                      protocol: groupProto,
+                                    }
+                                  )}
+                                  {currentModelObj.contextLength
+                                    ? ` · ${Math.round(currentModelObj.contextLength / 1000)}k ctx`
+                                    : ''}
+                                </div>
+                              );
+                            })()}
 
                             <div className="flex items-center gap-2">
                               {(['lyrics', 'style', 'music'] as SyncCapability[]).map((cap) => {
@@ -1434,58 +1724,257 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         <option value="">No model assigned</option>
                       ) : (
                         list.map((m) => (
-                          <option key={m.id} value={m.id}>{m.name}</option>
+                          <option key={m.id} value={m.id}>
+                            {m.name} ·{' '}
+                            {formatModalityIoText(m.inputModalities, m.outputModalities, m.modelId, {
+                              providerId: m.byokProviderId,
+                              protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
+                            })}
+                          </option>
                         ))
                       )}
                     </select>
                   </label>
                 ))}
 
-                <label className="space-y-1.5 text-xs">
-                  <span className="block font-medium text-[#C5CCD8]">Compose &amp; Clip Editor AI</span>
-                  <select
-                    value={activeVaultValue}
-                    disabled={allVaultSelections.length === 0}
-                    onChange={(e) => {
-                      const found = allVaultSelections.find(
-                        (s) => `${s.providerId}::${s.modelId}` === e.target.value
-                      );
-                      if (found) onSelectActiveAiModel(found);
-                    }}
-                    className="w-full rounded-md border border-[#2C3546] bg-[#0B0D11] px-2.5 py-2 text-xs text-[#E6E9EF] outline-none disabled:opacity-45"
-                  >
-                    {allVaultSelections.length === 0 ? (
-                      <option value="">Add vault key below</option>
-                    ) : (
-                      <>
-                        {byokVault.serverGeminiConfigured && (
-                          <optgroup label="Built-in Server">
-                            <option value={`${SERVER_GEMINI_SELECTION.providerId}::${SERVER_GEMINI_SELECTION.modelId}`}>
-                              {SERVER_GEMINI_SELECTION.label}
-                            </option>
-                          </optgroup>
-                        )}
-                        {byokVault.connections.map((conn) => {
-                          const meta = byokVault.providers.find((p) => p.id === conn.providerId);
-                          return (
-                            <optgroup key={conn.providerId} label={`${meta?.name || conn.providerId} (${conn.modelCount})`}>
-                              {conn.models.map((m) => (
-                                <option key={`${conn.providerId}::${m.id}`} value={`${conn.providerId}::${m.id}`}>
-                                  {m.name !== m.id ? `${m.name} (${m.id})` : m.id}
-                                </option>
-                              ))}
-                            </optgroup>
-                          );
-                        })}
-                      </>
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-[#C5CCD8]">Compose &amp; Clip Editor AI</span>
+                    {allVaultSelections.length > 6 && (
+                      <div className="flex items-center gap-1">
+                        {(['all', 'text', 'image', 'audio'] as const).map((mod) => (
+                          <button
+                            key={mod}
+                            type="button"
+                            onClick={() => setComposeRoleModality(mod)}
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                              composeRoleModality === mod
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'text-[#7F8B9F] hover:text-[#E6E9EF]'
+                            }`}
+                          >
+                            {mod === 'all' ? 'All' : mod.charAt(0).toUpperCase() + mod.slice(1)}
+                          </button>
+                        ))}
+                      </div>
                     )}
-                  </select>
-                </label>
+                  </div>
+                  {allVaultSelections.length > 6 && (
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[#6F7C92]" />
+                      <input
+                        type="text"
+                        value={composeRoleQuery}
+                        onChange={(e) => setComposeRoleQuery(e.target.value)}
+                        placeholder={`Filter ${allVaultSelections.length} models…`}
+                        aria-label="Filter Compose and Clip Editor AI models"
+                        className="w-full rounded-md border border-[#252E3E] bg-[#0B0D11] py-1 pl-6 pr-6 text-[11px] text-[#E6E9EF] outline-none focus:border-emerald-500/50"
+                      />
+                      {composeRoleQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setComposeRoleQuery('')}
+                          aria-label="Clear Compose AI model filter"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#7F8B9F] hover:text-white"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {(() => {
+                    const autoMatches =
+                      allVaultSelections.length > 0 &&
+                      matchesModelFilter(
+                        {
+                          id: AUTO_ROUTER_SELECTION.modelId,
+                          name: `${AUTO_ROUTER_SELECTION.label} capability auto failover`,
+                          providerName: 'Capability Router',
+                          inputModalities: AUTO_ROUTER_SELECTION.inputModalities,
+                          outputModalities: AUTO_ROUTER_SELECTION.outputModalities,
+                        },
+                        { query: composeRoleQuery, modality: composeRoleModality },
+                        { providerId: 'auto' }
+                      );
+                    const serverMatches =
+                      byokVault.serverGeminiConfigured &&
+                      matchesModelFilter(
+                        {
+                          id: SERVER_GEMINI_SELECTION.modelId,
+                          name: SERVER_GEMINI_SELECTION.label,
+                          providerName: 'Built-in Server',
+                          inputModalities: SERVER_GEMINI_SELECTION.inputModalities,
+                          outputModalities: SERVER_GEMINI_SELECTION.outputModalities,
+                        },
+                        { query: composeRoleQuery, modality: composeRoleModality },
+                        { providerId: 'gemini' }
+                      );
+                    const filteredConnections = byokVault.connections
+                      .map((conn) => {
+                        const meta = byokVault.providers.find((p) => p.id === conn.providerId);
+                        const models = conn.models.filter((m) =>
+                          matchesModelFilter(
+                            {
+                              ...m,
+                              providerName: meta?.name || conn.providerId,
+                            },
+                            { query: composeRoleQuery, modality: composeRoleModality },
+                            { providerId: conn.providerId, protocol: meta?.protocol }
+                          )
+                        );
+                        return { conn, meta, models };
+                      })
+                      .filter((g) => g.models.length > 0);
+                    const totalMatches =
+                      (autoMatches ? 1 : 0) +
+                      (serverMatches ? 1 : 0) +
+                      filteredConnections.reduce((acc, g) => acc + g.models.length, 0);
+                    const filteredHasActive =
+                      (autoMatches &&
+                        activeVaultValue ===
+                          `${AUTO_ROUTER_SELECTION.providerId}::${AUTO_ROUTER_SELECTION.modelId}`) ||
+                      (serverMatches &&
+                        activeVaultValue ===
+                          `${SERVER_GEMINI_SELECTION.providerId}::${SERVER_GEMINI_SELECTION.modelId}`) ||
+                      filteredConnections.some((g) =>
+                        g.models.some((m) => `${g.conn.providerId}::${m.id}` === activeVaultValue)
+                      );
+
+                    return (
+                      <select
+                        aria-label="Compose & Clip Editor AI"
+                        value={
+                          allVaultSelections.length === 0 || totalMatches === 0
+                            ? ''
+                            : filteredHasActive
+                              ? activeVaultValue
+                              : ''
+                        }
+                        disabled={allVaultSelections.length === 0 || totalMatches === 0}
+                        onChange={(e) => {
+                          const found = allVaultSelections.find(
+                            (s) => `${s.providerId}::${s.modelId}` === e.target.value
+                          );
+                          if (found) onSelectActiveAiModel(found);
+                        }}
+                        className="w-full rounded-md border border-[#2C3546] bg-[#0B0D11] px-2.5 py-2 text-xs text-[#E6E9EF] outline-none disabled:opacity-45"
+                      >
+                        {allVaultSelections.length === 0 ? (
+                          <option value="">Add vault key below</option>
+                        ) : totalMatches === 0 ? (
+                          <option value="">No models match filters</option>
+                        ) : (
+                          <>
+                            {!filteredHasActive && (
+                              <option value="" disabled>
+                                {totalMatches} matching model{totalMatches === 1 ? '' : 's'} — select to switch…
+                              </option>
+                            )}
+                            {autoMatches && (
+                              <optgroup label="Capability Router">
+                                <option value={`${AUTO_ROUTER_SELECTION.providerId}::${AUTO_ROUTER_SELECTION.modelId}`}>
+                                  {AUTO_ROUTER_SELECTION.label} · Auto Failover & Task Routing
+                                </option>
+                              </optgroup>
+                            )}
+                            {serverMatches && (
+                              <optgroup label="Built-in Server">
+                                <option value={`${SERVER_GEMINI_SELECTION.providerId}::${SERVER_GEMINI_SELECTION.modelId}`}>
+                                  {SERVER_GEMINI_SELECTION.label} ·{' '}
+                                  {formatModalityIoText(
+                                    SERVER_GEMINI_SELECTION.inputModalities,
+                                    SERVER_GEMINI_SELECTION.outputModalities,
+                                    SERVER_GEMINI_SELECTION.modelId
+                                  )}
+                                </option>
+                              </optgroup>
+                            )}
+                            {filteredConnections.map(({ conn, meta, models }) => (
+                              <optgroup key={conn.providerId} label={`${meta?.name || conn.providerId} (${models.length})`}>
+                                {models.map((m) => (
+                                  <option key={`${conn.providerId}::${m.id}`} value={`${conn.providerId}::${m.id}`}>
+                                    {m.name !== m.id ? `${m.name} (${m.id})` : m.id} ·{' '}
+                                    {formatModalityIoText(m.inputModalities, m.outputModalities, m.id, {
+                                      providerId: conn.providerId,
+                                      protocol: meta?.protocol,
+                                    })}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            ))}
+                          </>
+                        )}
+                      </select>
+                    );
+                  })()}
+                </div>
               </div>
+
+              {syncState.models.length > 0 && (
+                <div className="border-b border-[#222938] bg-[#0D1119] px-6 py-3.5">
+                  <ModelFilterBar
+                    compact
+                    query={rosterSearch}
+                    onQueryChange={setRosterSearch}
+                    modality={rosterModality}
+                    onModalityChange={setRosterModality}
+                    direction={rosterDirection}
+                    onDirectionChange={setRosterDirection}
+                    totalCount={syncState.models.length}
+                    filteredCount={filteredRosterModels.length}
+                    summary={rosterSummary}
+                    placeholder="Filter roster by name, model ID, endpoint, or format (e.g. out:audio)…"
+                    ariaLabel="Filter connected model roster"
+                    hasActiveFilters={rosterFiltersActive}
+                    onReset={resetRosterFilters}
+                    extraFilters={
+                      <div className="flex flex-wrap items-center gap-1.5 border-l border-[#252C3B] pl-2">
+                        <select
+                          aria-label="Filter roster by source"
+                          value={rosterSource}
+                          onChange={(e) =>
+                            setRosterSource(e.target.value as 'all' | 'local' | 'byok' | 'server-gemini')
+                          }
+                          className="min-h-[30px] rounded-md border border-[#252C3B] bg-[#0B0D11] px-2 text-[11px] text-[#C5CCD8] outline-none focus:border-emerald-500/60"
+                        >
+                          <option value="all">All Sources</option>
+                          <option value="local">Local</option>
+                          <option value="byok">BYOK</option>
+                          <option value="server-gemini">Server Gemini</option>
+                        </select>
+                        <select
+                          aria-label="Filter roster by capability"
+                          value={rosterCapability}
+                          onChange={(e) =>
+                            setRosterCapability(e.target.value as 'all' | SyncCapability)
+                          }
+                          className="min-h-[30px] rounded-md border border-[#252C3B] bg-[#0B0D11] px-2 text-[11px] text-[#C5CCD8] outline-none focus:border-emerald-500/60"
+                        >
+                          <option value="all">All Roles</option>
+                          <option value="lyrics">Lyrics</option>
+                          <option value="style">Style</option>
+                          <option value="music">Music</option>
+                        </select>
+                      </div>
+                    }
+                  />
+                </div>
+              )}
 
               {syncState.models.length === 0 ? (
                 <div className="px-6 py-10 text-center text-xs text-[#8B95A7]">
                   No roster models added yet. Add a local model or connect a BYOK provider above.
+                </div>
+              ) : filteredRosterModels.length === 0 ? (
+                <div className="px-6 py-10 text-center space-y-2.5 text-xs text-[#8B95A7]">
+                  <p>No connected roster models match the current filters.</p>
+                  <button
+                    type="button"
+                    onClick={resetRosterFilters}
+                    className="min-h-[36px] rounded-md border border-[#2C3546] bg-[#161E2B] px-3.5 text-xs font-medium text-[#E6E9EF] hover:border-emerald-500/50"
+                  >
+                    Clear filters
+                  </button>
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -1500,7 +1989,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#222938]">
-                      {syncState.models.map((m) => {
+                      {filteredRosterModels.map((m) => {
                         const canTune = m.protocol !== 'byok-proxy';
                         const showTune = editingSettingsId === m.id;
                         const tokenActive = Boolean(resolveRuntimeToken(m));
@@ -1516,7 +2005,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                             <tr className="hover:bg-[#161B27] transition-colors">
                               <td className="px-6 py-3.5 align-middle">
                                 <div className="font-medium text-[#E6E9EF]">{m.name}</div>
-                                <div className="font-mono text-[11px] text-[#7F8B9F]">{m.modelId}</div>
+                                <div className="font-mono text-[11px] text-[#7F8B9F]">
+                                  {m.modelId} ·{' '}
+                                  <span className="text-[#9AA6BA]">
+                                    {formatModalityIoVerbose(
+                                      m.inputModalities,
+                                      m.outputModalities,
+                                      m.modelId,
+                                      {
+                                        providerId: m.byokProviderId,
+                                        protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
+                                      }
+                                    )}
+                                  </span>
+                                </div>
                               </td>
                               <td className="px-4 py-3.5 align-middle text-[#9AA6BA]">
                                 <div>{m.source === 'server-gemini' ? 'Server Gemini' : m.source === 'local' ? 'Local' : 'BYOK'}</div>
@@ -1725,11 +2227,27 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 {byokVault.providers.map((provider) => {
                   const conn = connectionMap.get(provider.id);
                   const isExpanded = expandedVaultProvider === provider.id && Boolean(conn);
+                  const providerSummary = conn
+                    ? summarizeAvailableModalities(conn.models, () => ({
+                        providerId: provider.id,
+                        protocol: provider.protocol,
+                      }))
+                    : undefined;
                   const filteredModels = conn
-                    ? conn.models.filter((m) => {
-                        const q = vaultSearch.trim().toLowerCase();
-                        return !q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q);
-                      })
+                    ? conn.models.filter((m) =>
+                        matchesModelFilter(
+                          m,
+                          {
+                            query: vaultSearch,
+                            modality: vaultModality,
+                            direction: vaultDirection,
+                          },
+                          {
+                            providerId: provider.id,
+                            protocol: provider.protocol,
+                          }
+                        )
+                      )
                     : [];
 
                   return (
@@ -1761,6 +2279,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                                 onClick={() => {
                                   setExpandedVaultProvider(isExpanded ? null : provider.id);
                                   setVaultSearch('');
+                                  setVaultModality('all');
+                                  setVaultDirection('any');
                                 }}
                                 className="rounded-md border border-[#2C3546] bg-[#161E2B] px-2.5 py-1 text-[11px] font-medium text-[#D5DAE3] hover:border-emerald-500/50"
                               >
@@ -1800,47 +2320,88 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       </div>
 
                       {isExpanded && conn && (
-                        <div className="space-y-2 pl-6 pt-1">
-                          <div className="relative max-w-sm">
-                            <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6F7C92]" />
-                            <input
-                              type="text"
-                              value={vaultSearch}
-                              onChange={(e) => setVaultSearch(e.target.value)}
-                              placeholder={`Search ${conn.modelCount} ${provider.name} models…`}
-                              className="w-full rounded-md border border-[#252E3E] bg-[#0B0D11] py-1.5 pl-8 pr-3 text-xs text-[#E6E9EF] outline-none focus:border-emerald-500/50"
-                            />
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-48 overflow-y-auto pr-1">
-                            {filteredModels.map((m) => {
-                              const isActive =
-                                activeAiModel.providerId === provider.id && activeAiModel.modelId === m.id;
-                              return (
-                                <button
-                                  key={m.id}
-                                  type="button"
-                                  onClick={() => {
-                                    onSelectActiveAiModel({
-                                      providerId: provider.id,
-                                      modelId: m.id,
-                                      label: `${provider.name} · ${m.name}`,
-                                    });
-                                    onNotify(`Active Compose AI model set to ${provider.name} · ${m.name}.`);
-                                  }}
-                                  className={`flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left text-[11px] transition-colors ${
-                                    isActive
-                                      ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200'
-                                      : 'border-[#222938] bg-[#0B0D11] text-[#C5CCD8] hover:border-[#2C3546] hover:text-white'
-                                  }`}
-                                >
-                                  <span className="truncate font-mono">{m.name}</span>
-                                  <span className="shrink-0 text-[10px] text-emerald-400">
-                                    {isActive ? 'Active' : 'Use'}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
+                        <div className="space-y-2.5 sm:pl-6 pt-1">
+                          <ModelFilterBar
+                            query={vaultSearch}
+                            onQueryChange={setVaultSearch}
+                            modality={vaultModality}
+                            onModalityChange={setVaultModality}
+                            direction={vaultDirection}
+                            onDirectionChange={setVaultDirection}
+                            totalCount={conn.modelCount}
+                            filteredCount={filteredModels.length}
+                            summary={providerSummary}
+                            placeholder={`Search ${conn.modelCount} ${provider.name} models or formats (e.g. text->image, out:audio)…`}
+                            ariaLabel={`Filter ${provider.name} models`}
+                            onReset={() => {
+                              setVaultSearch('');
+                              setVaultModality('all');
+                              setVaultDirection('any');
+                            }}
+                          />
+                          {filteredModels.length === 0 ? (
+                            <div className="rounded-lg border border-[#222938] bg-[#0B0D11] px-4 py-6 text-center space-y-2">
+                              <p className="text-xs text-[#8B95A7]">
+                                No {provider.name} models match the current filters.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setVaultSearch('');
+                                  setVaultModality('all');
+                                  setVaultDirection('any');
+                                }}
+                                className="min-h-[34px] rounded-md border border-[#2C3546] bg-[#161E2B] px-3 text-[11px] font-medium text-[#E6E9EF] hover:border-emerald-500/50"
+                              >
+                                Reset filters
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-64 overflow-y-auto pr-1">
+                              {filteredModels.map((m) => {
+                                const isActive =
+                                  activeAiModel.providerId === provider.id && activeAiModel.modelId === m.id;
+                                const modText = formatModalityIoVerbose(
+                                  m.inputModalities,
+                                  m.outputModalities,
+                                  m.id,
+                                  { providerId: provider.id, protocol: provider.protocol }
+                                );
+                                return (
+                                  <button
+                                    key={m.id}
+                                    type="button"
+                                    onClick={() => {
+                                      onSelectActiveAiModel({
+                                        providerId: provider.id,
+                                        modelId: m.id,
+                                        label: `${provider.name} · ${m.name}`,
+                                        inputModalities: m.inputModalities,
+                                        outputModalities: m.outputModalities,
+                                      });
+                                      onNotify(`Active Compose AI model set to ${provider.name} · ${m.name}.`);
+                                    }}
+                                    className={`flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-left text-[11px] transition-colors ${
+                                      isActive
+                                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200'
+                                        : 'border-[#222938] bg-[#0B0D11] text-[#C5CCD8] hover:border-[#2C3546] hover:text-white'
+                                    }`}
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <div className="truncate font-mono">{m.name}</div>
+                                      <div className="truncate font-mono text-[9px] text-[#7F8B9F] tabular-nums">
+                                        {modText}
+                                        {m.contextLength ? ` · ${Math.round(m.contextLength / 1000)}k` : ''}
+                                      </div>
+                                    </div>
+                                    <span className="shrink-0 text-[10px] text-emerald-400">
+                                      {isActive ? 'Active' : 'Use'}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

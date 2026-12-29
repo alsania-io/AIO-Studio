@@ -31,6 +31,7 @@ import {
 } from '../types/studioSync';
 import { countLineSyllables } from '../utils/lyricToolkit';
 import { generateId } from '../utils/music';
+import { formatModalityIoText } from '../utils/modelModalities';
 import { LyricToolkitPanel, ToolkitTask } from './LyricToolkitPanel';
 
 interface StudioSyncPageProps {
@@ -760,7 +761,13 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
                         <option value="">No lyrics model</option>
                       ) : (
                         lyricsModels.map((m) => (
-                          <option key={m.id} value={m.id}>{m.name}</option>
+                          <option key={m.id} value={m.id}>
+                            {m.name} ·{' '}
+                            {formatModalityIoText(m.inputModalities, m.outputModalities, m.modelId, {
+                              providerId: m.byokProviderId,
+                              protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
+                            })}
+                          </option>
                         ))
                       )}
                     </select>
@@ -917,7 +924,13 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
                           <option value="">No style model</option>
                         ) : (
                           styleModels.map((m) => (
-                            <option key={m.id} value={m.id}>{m.name}</option>
+                            <option key={m.id} value={m.id}>
+                              {m.name} ·{' '}
+                              {formatModalityIoText(m.inputModalities, m.outputModalities, m.modelId, {
+                                providerId: m.byokProviderId,
+                                protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
+                              })}
+                            </option>
                           ))
                         )}
                       </select>
@@ -955,7 +968,13 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
                         <option value="">No music model</option>
                       ) : (
                         musicModels.map((m) => (
-                          <option key={m.id} value={m.id}>{m.name}</option>
+                          <option key={m.id} value={m.id}>
+                            {m.name} ·{' '}
+                            {formatModalityIoText(m.inputModalities, m.outputModalities, m.modelId, {
+                              providerId: m.byokProviderId,
+                              protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
+                            })}
+                          </option>
                         ))
                       )}
                     </select>

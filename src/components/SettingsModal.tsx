@@ -17,11 +17,21 @@ import {
 } from 'lucide-react';
 import {
   ActiveAiModelSelection,
+  AUTO_ROUTER_SELECTION,
   ByokProviderId,
   ByokVaultState,
   SERVER_GEMINI_SELECTION,
   getAvailableModelSelections,
 } from '../types/byok';
+import {
+  ModelModalityDirection,
+  ModelModalityFilter,
+  formatModalityIoText,
+  formatModalityIoVerbose,
+  matchesModelFilter,
+  summarizeAvailableModalities,
+} from '../utils/modelModalities';
+import { ModelFilterBar } from './ModelFilterBar';
 
 interface SettingsModalProps {
   open: boolean;
@@ -66,6 +76,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [refreshingProvider, setRefreshingProvider] = useState<ByokProviderId | 'all' | null>(null);
   const [expandedProvider, setExpandedProvider] = useState<ByokProviderId | null>(null);
   const [modelSearch, setModelSearch] = useState('');
+  const [modelModality, setModelModality] = useState<ModelModalityFilter>('all');
+  const [modelDirection, setModelDirection] = useState<ModelModalityDirection>('any');
+  const [activeSelectQuery, setActiveSelectQuery] = useState('');
+  const [activeSelectModality, setActiveSelectModality] = useState<ModelModalityFilter>('all');
+  const [activeSelectDirection, setActiveSelectDirection] = useState<ModelModalityDirection>('any');
   const [error, setError] = useState<string | null>(null);
 
   const allSelections = useMemo(() => getAvailableModelSelections(vault), [vault]);
@@ -291,39 +306,163 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {allSelections.length} available
                   </span>
                 </div>
-                {allSelections.length > 0 ? (
-                  <select
-                    aria-label="Active Studio AI Model"
-                    value={activeValue}
-                    onChange={(e) => {
-                      const found = allSelections.find(
-                        (s) => `${s.providerId}::${s.modelId}` === e.target.value
-                      );
-                      if (found) onSelectActiveModel(found);
-                    }}
-                    className="w-full rounded-lg border border-[#283142] bg-[#0B0E14] px-3 py-2 text-xs text-[#E6E9EF] outline-none focus:border-emerald-500/60"
-                  >
-                    {vault.serverGeminiConfigured && (
-                      <optgroup label="Built-in Server">
-                        <option value={`${SERVER_GEMINI_SELECTION.providerId}::${SERVER_GEMINI_SELECTION.modelId}`}>
-                          {SERVER_GEMINI_SELECTION.label}
-                        </option>
-                      </optgroup>
-                    )}
-                    {vault.connections.map((conn) => {
+                {allSelections.length > 0 ? (() => {
+                  const activeCriteria = {
+                    query: activeSelectQuery,
+                    modality: activeSelectModality,
+                    direction: activeSelectDirection,
+                  };
+                  const activeSummary = summarizeAvailableModalities(allSelections, (s) => ({
+                    providerId: (s as ActiveAiModelSelection).providerId === 'server-gemini'
+                      ? 'gemini'
+                      : (s as ActiveAiModelSelection).providerId,
+                  }));
+                  const autoMatches =
+                    allSelections.length > 0 &&
+                    matchesModelFilter(
+                      {
+                        id: AUTO_ROUTER_SELECTION.modelId,
+                        name: `${AUTO_ROUTER_SELECTION.label} capability auto failover`,
+                        providerName: 'Capability Router',
+                        inputModalities: AUTO_ROUTER_SELECTION.inputModalities,
+                        outputModalities: AUTO_ROUTER_SELECTION.outputModalities,
+                      },
+                      activeCriteria,
+                      { providerId: 'auto' }
+                    );
+                  const serverMatches =
+                    vault.serverGeminiConfigured &&
+                    matchesModelFilter(
+                      {
+                        id: SERVER_GEMINI_SELECTION.modelId,
+                        name: SERVER_GEMINI_SELECTION.label,
+                        providerName: 'Built-in Server',
+                        inputModalities: SERVER_GEMINI_SELECTION.inputModalities,
+                        outputModalities: SERVER_GEMINI_SELECTION.outputModalities,
+                      },
+                      activeCriteria,
+                      { providerId: 'gemini' }
+                    );
+                  const filteredConnections = vault.connections
+                    .map((conn) => {
                       const meta = vault.providers.find((p) => p.id === conn.providerId);
-                      return (
-                        <optgroup key={conn.providerId} label={`${meta?.name || conn.providerId} (${conn.modelCount})`}>
-                          {conn.models.map((m) => (
-                            <option key={`${conn.providerId}::${m.id}`} value={`${conn.providerId}::${m.id}`}>
-                              {m.name !== m.id ? `${m.name} (${m.id})` : m.id}
-                            </option>
-                          ))}
-                        </optgroup>
+                      const models = conn.models.filter((m) =>
+                        matchesModelFilter(
+                          { ...m, providerName: meta?.name || conn.providerId },
+                          activeCriteria,
+                          { providerId: conn.providerId, protocol: meta?.protocol }
+                        )
                       );
-                    })}
-                  </select>
-                ) : (
+                      return { conn, meta, models };
+                    })
+                    .filter((g) => g.models.length > 0);
+                  const filteredCount =
+                    (autoMatches ? 1 : 0) +
+                    (serverMatches ? 1 : 0) +
+                    filteredConnections.reduce((acc, g) => acc + g.models.length, 0);
+                  const filteredHasActive =
+                    (autoMatches &&
+                      activeValue ===
+                        `${AUTO_ROUTER_SELECTION.providerId}::${AUTO_ROUTER_SELECTION.modelId}`) ||
+                    (serverMatches &&
+                      activeValue ===
+                        `${SERVER_GEMINI_SELECTION.providerId}::${SERVER_GEMINI_SELECTION.modelId}`) ||
+                    filteredConnections.some((g) =>
+                      g.models.some((m) => `${g.conn.providerId}::${m.id}` === activeValue)
+                    );
+
+                  return (
+                    <>
+                      {allSelections.length > 5 && (
+                        <ModelFilterBar
+                          compact
+                          query={activeSelectQuery}
+                          onQueryChange={setActiveSelectQuery}
+                          modality={activeSelectModality}
+                          onModalityChange={setActiveSelectModality}
+                          direction={activeSelectDirection}
+                          onDirectionChange={setActiveSelectDirection}
+                          totalCount={allSelections.length}
+                          filteredCount={filteredCount}
+                          summary={activeSummary}
+                          placeholder={`Filter ${allSelections.length} available models or formats…`}
+                          ariaLabel="Filter active studio AI models"
+                          onReset={() => {
+                            setActiveSelectQuery('');
+                            setActiveSelectModality('all');
+                            setActiveSelectDirection('any');
+                          }}
+                        />
+                      )}
+                      <select
+                        aria-label="Active Studio AI Model"
+                        value={filteredCount === 0 ? '' : filteredHasActive ? activeValue : ''}
+                        disabled={filteredCount === 0}
+                        onChange={(e) => {
+                          const found = allSelections.find(
+                            (s) => `${s.providerId}::${s.modelId}` === e.target.value
+                          );
+                          if (found) onSelectActiveModel(found);
+                        }}
+                        className="w-full rounded-lg border border-[#283142] bg-[#0B0E14] px-3 py-2 text-xs text-[#E6E9EF] outline-none focus:border-emerald-500/60 disabled:opacity-50"
+                      >
+                        {filteredCount === 0 ? (
+                          <option value="">No models match filters</option>
+                        ) : (
+                          <>
+                            {!filteredHasActive && (
+                              <option value="" disabled>
+                                {filteredCount} matching model{filteredCount === 1 ? '' : 's'} — select to switch…
+                              </option>
+                            )}
+                            {autoMatches && (
+                              <optgroup label="Capability Router">
+                                <option value={`${AUTO_ROUTER_SELECTION.providerId}::${AUTO_ROUTER_SELECTION.modelId}`}>
+                                  {AUTO_ROUTER_SELECTION.label} · Auto Failover & Task Routing
+                                </option>
+                              </optgroup>
+                            )}
+                            {serverMatches && (
+                              <optgroup label="Built-in Server">
+                                <option value={`${SERVER_GEMINI_SELECTION.providerId}::${SERVER_GEMINI_SELECTION.modelId}`}>
+                                  {SERVER_GEMINI_SELECTION.label} ·{' '}
+                                  {formatModalityIoText(
+                                    SERVER_GEMINI_SELECTION.inputModalities,
+                                    SERVER_GEMINI_SELECTION.outputModalities,
+                                    SERVER_GEMINI_SELECTION.modelId
+                                  )}
+                                </option>
+                              </optgroup>
+                            )}
+                            {filteredConnections.map(({ conn, meta, models }) => (
+                              <optgroup key={conn.providerId} label={`${meta?.name || conn.providerId} (${models.length})`}>
+                                {models.map((m) => (
+                                  <option key={`${conn.providerId}::${m.id}`} value={`${conn.providerId}::${m.id}`}>
+                                    {m.name !== m.id ? `${m.name} (${m.id})` : m.id} ·{' '}
+                                    {formatModalityIoText(m.inputModalities, m.outputModalities, m.id, {
+                                      providerId: conn.providerId,
+                                      protocol: meta?.protocol,
+                                    })}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            ))}
+                          </>
+                        )}
+                      </select>
+                      <div className="font-mono text-[10px] text-[#8B95A7] tabular-nums">
+                        {activeModel.providerId === 'auto'
+                          ? 'Routes Text, Structured JSON & Reasoning across healthy connected providers (@alsania-io/ai-router)'
+                          : formatModalityIoVerbose(
+                              activeModel.inputModalities,
+                              activeModel.outputModalities,
+                              activeModel.modelId,
+                              { providerId: activeModel.providerId === 'server-gemini' ? 'gemini' : activeModel.providerId }
+                            )}
+                      </div>
+                    </>
+                  );
+                })() : (
                   <p className="text-[11px] text-[#8B95A7]">
                     Add a provider API key below to unlock live models for AI Melody Compose and AI Lyrics.
                   </p>
@@ -454,12 +593,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {vault.providers.map((provider) => {
                     const conn = connectionMap.get(provider.id);
                     const isExpanded = expandedProvider === provider.id && Boolean(conn);
+                    const providerSummary = conn
+                      ? summarizeAvailableModalities(conn.models, () => ({
+                          providerId: provider.id,
+                          protocol: provider.protocol,
+                        }))
+                      : undefined;
                     const filteredModels = conn
-                      ? conn.models.filter((m) => {
-                          const q = modelSearch.trim().toLowerCase();
-                          if (!q) return true;
-                          return m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q);
-                        })
+                      ? conn.models.filter((m) =>
+                          matchesModelFilter(
+                            m,
+                            {
+                              query: modelSearch,
+                              modality: modelModality,
+                              direction: modelDirection,
+                            },
+                            {
+                              providerId: provider.id,
+                              protocol: provider.protocol,
+                            }
+                          )
+                        )
                       : [];
 
                     return (
@@ -502,6 +656,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   onClick={() => {
                                     setExpandedProvider(isExpanded ? null : provider.id);
                                     setModelSearch('');
+                                    setModelModality('all');
+                                    setModelDirection('any');
                                   }}
                                   className="rounded border border-[#2C3546] bg-[#161E2B] px-2 py-1 text-[10px] font-medium text-[#D5DAE3] hover:border-emerald-500/50 hover:text-white"
                                 >
@@ -542,22 +698,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
 
                         {isExpanded && conn && (
-                          <div className="border-t border-[#202B2B] bg-[#0D1216] px-3.5 py-2.5 space-y-2">
-                            <div className="relative">
-                              <Search className="absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-[#6F7C92]" />
-                              <input
-                                type="text"
-                                value={modelSearch}
-                                onChange={(e) => setModelSearch(e.target.value)}
-                                placeholder={`Search ${conn.modelCount} ${provider.name} models…`}
-                                className="w-full rounded border border-[#252E3E] bg-[#090C11] py-1.5 pl-8 pr-3 text-[11px] text-[#E6E9EF] outline-none focus:border-emerald-500/50"
-                              />
-                            </div>
-                            <div className="max-h-44 overflow-y-auto space-y-1 pr-1">
+                          <div className="border-t border-[#202B2B] bg-[#0D1216] px-3.5 py-2.5 space-y-2.5">
+                            <ModelFilterBar
+                              compact
+                              query={modelSearch}
+                              onQueryChange={setModelSearch}
+                              modality={modelModality}
+                              onModalityChange={setModelModality}
+                              direction={modelDirection}
+                              onDirectionChange={setModelDirection}
+                              totalCount={conn.modelCount}
+                              filteredCount={filteredModels.length}
+                              summary={providerSummary}
+                              placeholder={`Search ${conn.modelCount} ${provider.name} models or formats (e.g. text->image, out:audio)…`}
+                              ariaLabel={`Filter ${provider.name} models`}
+                              onReset={() => {
+                                setModelSearch('');
+                                setModelModality('all');
+                                setModelDirection('any');
+                              }}
+                            />
+                            <div className="max-h-52 overflow-y-auto space-y-1 pr-1">
                               {filteredModels.map((m) => {
                                 const isActive =
                                   activeModel.providerId === provider.id &&
                                   activeModel.modelId === m.id;
+                                const modText = formatModalityIoVerbose(
+                                  m.inputModalities,
+                                  m.outputModalities,
+                                  m.id,
+                                  { providerId: provider.id, protocol: provider.protocol }
+                                );
                                 return (
                                   <button
                                     key={m.id}
@@ -566,6 +737,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                         providerId: provider.id,
                                         modelId: m.id,
                                         label: `${provider.name} · ${m.name}`,
+                                        inputModalities: m.inputModalities,
+                                        outputModalities: m.outputModalities,
                                       });
                                       onNotify(`Active AI model set to ${provider.name} · ${m.name}.`);
                                     }}
@@ -577,11 +750,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   >
                                     <div className="min-w-0">
                                       <div className="truncate font-medium">{m.name}</div>
-                                      {m.name !== m.id && (
-                                        <div className="truncate font-mono text-[9px] text-[#7F8B9F]">
-                                          {m.id}
-                                        </div>
-                                      )}
+                                      <div className="truncate font-mono text-[9px] text-[#7F8B9F] tabular-nums">
+                                        {m.name !== m.id ? `${m.id} · ` : ''}
+                                        {modText}
+                                        {m.contextLength ? ` · ${Math.round(m.contextLength / 1000)}k` : ''}
+                                      </div>
                                     </div>
                                     <span className="shrink-0 font-mono text-[10px] text-emerald-400">
                                       {isActive ? 'Active' : 'Use'}
@@ -590,9 +763,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 );
                               })}
                               {filteredModels.length === 0 && (
-                                <p className="py-3 text-center text-[11px] text-[#7F8B9F]">
-                                  No models match “{modelSearch}”.
-                                </p>
+                                <div className="py-4 text-center space-y-2">
+                                  <p className="text-[11px] text-[#7F8B9F]">
+                                    No {provider.name} models match the current filters.
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setModelSearch('');
+                                      setModelModality('all');
+                                      setModelDirection('any');
+                                    }}
+                                    className="rounded border border-[#2C3546] bg-[#161E2B] px-2.5 py-1 text-[11px] text-[#E6E9EF] hover:border-emerald-500/50"
+                                  >
+                                    Reset filters
+                                  </button>
+                                </div>
                               )}
                             </div>
                           </div>

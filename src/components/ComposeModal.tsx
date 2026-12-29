@@ -3,11 +3,20 @@ import { KeyRound, Sparkles, X } from 'lucide-react';
 import { ChordBlock, MidiNote } from '../types/studio';
 import {
   ActiveAiModelSelection,
+  AUTO_ROUTER_SELECTION,
   ByokVaultState,
   SERVER_GEMINI_SELECTION,
   getAvailableModelSelections,
 } from '../types/byok';
 import { generateId } from '../utils/music';
+import {
+  ModelModalityDirection,
+  ModelModalityFilter,
+  formatModalityIoText,
+  matchesModelFilter,
+  summarizeAvailableModalities,
+} from '../utils/modelModalities';
+import { ModelFilterBar } from './ModelFilterBar';
 
 interface ComposeModalProps {
   open: boolean;
@@ -39,8 +48,21 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
   const [bars, setBars] = useState(4);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [modelFilterQuery, setModelFilterQuery] = useState('');
+  const [modelFilterModality, setModelFilterModality] = useState<ModelModalityFilter>('all');
+  const [modelFilterDirection, setModelFilterDirection] = useState<ModelModalityDirection>('any');
 
   const modelOptions = useMemo(() => getAvailableModelSelections(byokVault), [byokVault]);
+  const modelSummary = useMemo(
+    () =>
+      summarizeAvailableModalities(modelOptions, (s) => ({
+        providerId:
+          (s as ActiveAiModelSelection).providerId === 'server-gemini'
+            ? 'gemini'
+            : (s as ActiveAiModelSelection).providerId,
+      })),
+    [modelOptions]
+  );
 
   if (!open) return null;
 
@@ -134,39 +156,149 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
                 Manage API Keys
               </button>
             </div>
-            {modelOptions.length > 0 ? (
-              <select
-                aria-label="Composition AI model"
-                value={`${activeModel.providerId}::${activeModel.modelId}`}
-                onChange={(e) => {
-                  const found = modelOptions.find(
-                    (o) => `${o.providerId}::${o.modelId}` === e.target.value
-                  );
-                  if (found) onSelectActiveModel(found);
-                }}
-                className="w-full rounded-md border border-[#2C3546] bg-[#0B0D11] px-2.5 py-1.5 text-xs text-[#E6E9EF] outline-none focus:border-emerald-500"
-              >
-                {byokVault.serverGeminiConfigured && (
-                  <optgroup label="Built-in Server">
-                    <option value={`${SERVER_GEMINI_SELECTION.providerId}::${SERVER_GEMINI_SELECTION.modelId}`}>
-                      {SERVER_GEMINI_SELECTION.label}
-                    </option>
-                  </optgroup>
-                )}
-                {byokVault.connections.map((conn) => {
+            {modelOptions.length > 0 ? (() => {
+              const filterCriteria = {
+                query: modelFilterQuery,
+                modality: modelFilterModality,
+                direction: modelFilterDirection,
+              };
+              const autoMatches =
+                modelOptions.length > 0 &&
+                matchesModelFilter(
+                  {
+                    id: AUTO_ROUTER_SELECTION.modelId,
+                    name: `${AUTO_ROUTER_SELECTION.label} capability auto failover`,
+                    providerName: 'Capability Router',
+                    inputModalities: AUTO_ROUTER_SELECTION.inputModalities,
+                    outputModalities: AUTO_ROUTER_SELECTION.outputModalities,
+                  },
+                  filterCriteria,
+                  { providerId: 'auto' }
+                );
+              const serverMatches =
+                byokVault.serverGeminiConfigured &&
+                matchesModelFilter(
+                  {
+                    id: SERVER_GEMINI_SELECTION.modelId,
+                    name: SERVER_GEMINI_SELECTION.label,
+                    providerName: 'Built-in Server',
+                    inputModalities: SERVER_GEMINI_SELECTION.inputModalities,
+                    outputModalities: SERVER_GEMINI_SELECTION.outputModalities,
+                  },
+                  filterCriteria,
+                  { providerId: 'gemini' }
+                );
+              const filteredConnections = byokVault.connections
+                .map((conn) => {
                   const meta = byokVault.providers.find((p) => p.id === conn.providerId);
-                  return (
-                    <optgroup key={conn.providerId} label={meta?.name || conn.providerId}>
-                      {conn.models.map((m) => (
-                        <option key={`${conn.providerId}::${m.id}`} value={`${conn.providerId}::${m.id}`}>
-                          {m.name !== m.id ? `${m.name} (${m.id})` : m.id}
-                        </option>
-                      ))}
-                    </optgroup>
+                  const models = conn.models.filter((m) =>
+                    matchesModelFilter(
+                      { ...m, providerName: meta?.name || conn.providerId },
+                      filterCriteria,
+                      { providerId: conn.providerId, protocol: meta?.protocol }
+                    )
                   );
-                })}
-              </select>
-            ) : (
+                  return { conn, meta, models };
+                })
+                .filter((g) => g.models.length > 0);
+              const filteredCount =
+                (autoMatches ? 1 : 0) +
+                (serverMatches ? 1 : 0) +
+                filteredConnections.reduce((acc, g) => acc + g.models.length, 0);
+              const activeKey = `${activeModel.providerId}::${activeModel.modelId}`;
+              const filteredHasActive =
+                (autoMatches &&
+                  activeKey ===
+                    `${AUTO_ROUTER_SELECTION.providerId}::${AUTO_ROUTER_SELECTION.modelId}`) ||
+                (serverMatches &&
+                  activeKey ===
+                    `${SERVER_GEMINI_SELECTION.providerId}::${SERVER_GEMINI_SELECTION.modelId}`) ||
+                filteredConnections.some((g) =>
+                  g.models.some((m) => `${g.conn.providerId}::${m.id}` === activeKey)
+                );
+
+              return (
+                <div className="space-y-2">
+                  {modelOptions.length > 6 && (
+                    <ModelFilterBar
+                      compact
+                      query={modelFilterQuery}
+                      onQueryChange={setModelFilterQuery}
+                      modality={modelFilterModality}
+                      onModalityChange={setModelFilterModality}
+                      direction={modelFilterDirection}
+                      onDirectionChange={setModelFilterDirection}
+                      totalCount={modelOptions.length}
+                      filteredCount={filteredCount}
+                      summary={modelSummary}
+                      placeholder={`Filter ${modelOptions.length} models or formats…`}
+                      ariaLabel="Filter composition AI models"
+                      onReset={() => {
+                        setModelFilterQuery('');
+                        setModelFilterModality('all');
+                        setModelFilterDirection('any');
+                      }}
+                    />
+                  )}
+                  <select
+                    aria-label="Composition AI model"
+                    value={filteredCount === 0 ? '' : filteredHasActive ? activeKey : ''}
+                    disabled={filteredCount === 0}
+                    onChange={(e) => {
+                      const found = modelOptions.find(
+                        (o) => `${o.providerId}::${o.modelId}` === e.target.value
+                      );
+                      if (found) onSelectActiveModel(found);
+                    }}
+                    className="w-full rounded-md border border-[#2C3546] bg-[#0B0D11] px-2.5 py-1.5 text-xs text-[#E6E9EF] outline-none focus:border-emerald-500 disabled:opacity-50"
+                  >
+                    {filteredCount === 0 ? (
+                      <option value="">No models match filters</option>
+                    ) : (
+                      <>
+                        {!filteredHasActive && (
+                          <option value="" disabled>
+                            {filteredCount} matching model{filteredCount === 1 ? '' : 's'} — select to switch…
+                          </option>
+                        )}
+                        {autoMatches && (
+                          <optgroup label="Capability Router">
+                            <option value={`${AUTO_ROUTER_SELECTION.providerId}::${AUTO_ROUTER_SELECTION.modelId}`}>
+                              {AUTO_ROUTER_SELECTION.label} · Auto Failover & Task Routing
+                            </option>
+                          </optgroup>
+                        )}
+                        {serverMatches && (
+                          <optgroup label="Built-in Server">
+                            <option value={`${SERVER_GEMINI_SELECTION.providerId}::${SERVER_GEMINI_SELECTION.modelId}`}>
+                              {SERVER_GEMINI_SELECTION.label} ·{' '}
+                              {formatModalityIoText(
+                                SERVER_GEMINI_SELECTION.inputModalities,
+                                SERVER_GEMINI_SELECTION.outputModalities,
+                                SERVER_GEMINI_SELECTION.modelId
+                              )}
+                            </option>
+                          </optgroup>
+                        )}
+                        {filteredConnections.map(({ conn, meta, models }) => (
+                          <optgroup key={conn.providerId} label={`${meta?.name || conn.providerId} (${models.length})`}>
+                            {models.map((m) => (
+                              <option key={`${conn.providerId}::${m.id}`} value={`${conn.providerId}::${m.id}`}>
+                                {m.name !== m.id ? `${m.name} (${m.id})` : m.id} ·{' '}
+                                {formatModalityIoText(m.inputModalities, m.outputModalities, m.id, {
+                                  providerId: conn.providerId,
+                                  protocol: meta?.protocol,
+                                })}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </>
+                    )}
+                  </select>
+                </div>
+              );
+            })() : (
               <div className="rounded-md border border-[#2C3546] bg-[#0B0D11] px-3 py-2 text-[11px] text-[#8B95A7]">
                 No model configured. Click <span className="text-emerald-400">Manage API Keys</span> to connect OpenAI, Anthropic, Gemini, OpenRouter, Groq, or another provider.
               </div>

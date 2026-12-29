@@ -1,4 +1,10 @@
 import { ByokProviderId } from './byok';
+import {
+  extractModalitiesFromPayload,
+  resolveModelModalities,
+  sanitizeModalityList,
+  type ModelModality,
+} from '../utils/modelModalities';
 
 export type SyncCapability = 'lyrics' | 'style' | 'music';
 export type SyncModelSource = 'local' | 'byok' | 'server-gemini';
@@ -46,6 +52,9 @@ export const DEFAULT_LOCAL_MUSIC_SETTINGS: Required<
 export interface DiscoveredModelOption {
   id: string;
   name: string;
+  contextLength?: number;
+  inputModalities?: ModelModality[];
+  outputModalities?: ModelModality[];
 }
 
 /**
@@ -72,6 +81,8 @@ export interface SyncModelEntry {
   source: SyncModelSource;
   protocol: SyncProtocol;
   capabilities: SyncCapability[];
+  inputModalities?: ModelModality[];
+  outputModalities?: ModelModality[];
   /** Used for local direct calls and custom BYOK Base URL calls. Never sent to backend proxy. */
   endpointUrl?: string;
   /** Used when source === 'byok' referencing Settings vault provider. */
@@ -231,6 +242,7 @@ export function normalizeDiscoveredModels(
 ): DiscoveredModelOption[] {
   if (!payload || typeof payload !== 'object') return [];
   const root = payload as Record<string, unknown>;
+  const detectionProtocol = protocol === 'acestep-api' ? 'acestep' : protocol;
 
   if (protocol === 'ollama') {
     const list = Array.isArray(root.models) ? root.models : [];
@@ -240,7 +252,13 @@ export function normalizeDiscoveredModels(
       const rec = item as Record<string, unknown>;
       const id = String(rec.name || rec.model || '').trim();
       if (!id) continue;
-      results.push({ id, name: id });
+      const modalities = extractModalitiesFromPayload({ ...rec, id }, { protocol: 'ollama' });
+      results.push({
+        id,
+        name: id,
+        inputModalities: modalities.inputModalities,
+        outputModalities: modalities.outputModalities,
+      });
     }
     return results;
   }
@@ -258,7 +276,13 @@ export function normalizeDiscoveredModels(
       const id = item.trim();
       if (id && !seen.has(id)) {
         seen.add(id);
-        results.push({ id, name: id });
+        const modalities = extractModalitiesFromPayload({ id }, { protocol: detectionProtocol });
+        results.push({
+          id,
+          name: id,
+          inputModalities: modalities.inputModalities,
+          outputModalities: modalities.outputModalities,
+        });
       }
       continue;
     }
@@ -267,9 +291,19 @@ export function normalizeDiscoveredModels(
     const id = String(rec.id || rec.model || rec.name || '').trim();
     if (!id || seen.has(id)) continue;
     seen.add(id);
+    const contextLength =
+      typeof rec.context_length === 'number'
+        ? rec.context_length
+        : typeof rec.context_window === 'number'
+          ? rec.context_window
+          : undefined;
+    const modalities = extractModalitiesFromPayload({ ...rec, id }, { protocol: detectionProtocol });
     results.push({
       id,
       name: String(rec.display_name || rec.name || id).trim(),
+      contextLength,
+      inputModalities: modalities.inputModalities,
+      outputModalities: modalities.outputModalities,
     });
   }
   return results;
@@ -303,7 +337,19 @@ export function parseStudioSyncState(raw: unknown): StudioSyncState {
         const mo = m as Record<string, unknown>;
         const mid = String(mo.id || '').trim();
         if (!mid) continue;
-        models.push({ id: mid.slice(0, 160), name: String(mo.name || mid).trim().slice(0, 160) });
+        const modSpec = resolveModelModalities(
+          mo.inputModalities,
+          mo.outputModalities,
+          mid,
+          { protocol: protocol === 'acestep-api' ? 'acestep' : protocol }
+        );
+        models.push({
+          id: mid.slice(0, 160),
+          name: String(mo.name || mid).trim().slice(0, 160),
+          contextLength: typeof mo.contextLength === 'number' ? mo.contextLength : undefined,
+          inputModalities: modSpec.inputModalities,
+          outputModalities: modSpec.outputModalities,
+        });
       }
       // Explicit field whitelist guarantees no apiKey/token is ever stored
       byokProviders.push({
@@ -347,6 +393,28 @@ export function parseStudioSyncState(raw: unknown): StudioSyncState {
           ? sanitizeEndpointUrl(m.endpointUrl)!
           : undefined;
 
+      const fallbackOut: ModelModality[] =
+        protocol === 'acestep-api' || (capabilities.length === 1 && capabilities[0] === 'music')
+          ? ['audio']
+          : ['text'];
+      const inferredMod = resolveModelModalities(
+        undefined,
+        undefined,
+        modelId,
+        {
+          providerId: typeof m.byokProviderId === 'string' ? m.byokProviderId : undefined,
+          protocol: protocol === 'acestep-api' ? 'acestep' : protocol,
+        }
+      );
+      const inputModalities = Array.isArray(m.inputModalities)
+        ? sanitizeModalityList(m.inputModalities, inferredMod.inputModalities)
+        : inferredMod.inputModalities;
+      const outputModalities = Array.isArray(m.outputModalities)
+        ? sanitizeModalityList(m.outputModalities, fallbackOut)
+        : protocol === 'acestep-api'
+          ? ['audio' as ModelModality]
+          : inferredMod.outputModalities;
+
       // Explicit field whitelist guarantees no apiKey/token is ever rehydrated from storage
       models.push({
         id,
@@ -355,6 +423,8 @@ export function parseStudioSyncState(raw: unknown): StudioSyncState {
         source,
         protocol,
         capabilities,
+        inputModalities,
+        outputModalities,
         endpointUrl,
         byokProviderId:
           source === 'byok' && typeof m.byokProviderId === 'string'

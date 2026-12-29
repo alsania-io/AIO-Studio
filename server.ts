@@ -18,13 +18,13 @@ import {
   resolveActiveCredentials,
   resolveProvider,
 } from './server/acemusic.js';
+import { ProviderError } from '@alsania-io/ai-router';
+import { StudioAiRouterEngine, capabilitiesForTask } from './server/aiRouter.js';
 import {
   BYOK_PROVIDERS,
   deleteByokKeyEntry,
   extractJsonFromText,
   fetchByokModels,
-  generateWithByok,
-  getByokKeyEntry,
   getByokVault,
   isByokProviderId,
   serializeVaultStatus,
@@ -49,6 +49,8 @@ function getAiClient(): GoogleGenAI | null {
   });
 }
 
+const aiRouter = new StudioAiRouterEngine(getAiClient);
+
 const app = express();
 app.use(express.json({ limit: '2mb' }));
 
@@ -57,7 +59,13 @@ app.get('/api/health', (_req, res) => {
     ok: true,
     aiConfigured: Boolean(process.env.GEMINI_API_KEY),
     runtime: 'node-express',
+    aiRouter: '@alsania-io/ai-router',
   });
+});
+
+app.get('/api/ai-router/status', (req, res) => {
+  const sessionId = extractBearerToken(req.headers.authorization);
+  res.json(aiRouter.getStatus(sessionId));
 });
 
 interface ComposeRequest {
@@ -88,103 +96,67 @@ app.post('/api/compose', async (req, res) => {
 
   const totalBeats = bars * 4;
   const userPrompt = `Compose a ${bars}-bar (${totalBeats} beats) ${voiceStyle} vocal melody in ${keySignature} at ${bpm} BPM inspired by: "${prompt}". Return strictly JSON matching the requested schema.`;
+  const sessionId = extractBearerToken(req.headers.authorization);
+  const preferredProvider =
+    typeof body.providerId === 'string' && body.providerId.trim() ? body.providerId.trim() : 'auto';
+  const preferredModel =
+    typeof body.modelId === 'string' && body.modelId.trim() ? body.modelId.trim() : 'auto';
+  const allowFailover = preferredProvider === 'auto';
 
-  const wantsByok = Boolean(body.providerId && body.providerId !== 'server-gemini');
+  const composeSchema = {
+    type: 'object',
+    properties: {
+      title: { type: 'string', description: 'Short 2-4 word clip title.' },
+      chords: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            symbol: { type: 'string', description: 'Chord symbol e.g. Am7, Fmaj7, C, G7.' },
+            startBeat: { type: 'number' },
+            durationBeats: { type: 'number' },
+          },
+          required: ['symbol', 'startBeat', 'durationBeats'],
+        },
+      },
+      notes: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            pitch: { type: 'integer', description: 'MIDI note number between 53 and 79.' },
+            startBeat: { type: 'number', description: 'Beat offset starting at 0.' },
+            durationBeats: { type: 'number', description: 'Duration in beats (0.25 to 4).' },
+            lyric: { type: 'string', description: 'Single singable syllable or "-" for melisma.' },
+            velocity: { type: 'number', description: '0.45 to 1.0' },
+            vibratoDepth: { type: 'number', description: '0.0 to 0.8' },
+            breathBefore: { type: 'boolean' },
+          },
+          required: ['pitch', 'startBeat', 'durationBeats', 'lyric'],
+        },
+      },
+    },
+    required: ['title', 'chords', 'notes'],
+  };
 
   try {
-    let parsed: { title?: unknown; chords?: unknown; notes?: unknown };
+    const routed = await aiRouter.routeTask({
+      capabilities: capabilitiesForTask('compose'),
+      systemPrompt: COMPOSE_SYSTEM_INSTRUCTION,
+      userPrompt,
+      expectJson: true,
+      jsonSchema: composeSchema,
+      sessionId,
+      preferredProvider,
+      preferredModel,
+      allowFailover,
+    });
 
-    if (wantsByok) {
-      if (!isByokProviderId(body.providerId)) {
-        res.status(400).json({ error: 'Unsupported AI provider.' });
-        return;
-      }
-      const modelId = String(body.modelId || '').trim();
-      if (!modelId) {
-        res.status(400).json({ error: 'Please select a model for the chosen provider.' });
-        return;
-      }
-      const sessionId = extractBearerToken(req.headers.authorization);
-      const entry = getByokKeyEntry(sessionId, body.providerId);
-      if (!entry) {
-        res.status(401).json({
-          error: `No active API key connected for ${BYOK_PROVIDERS[body.providerId].name}. Add it in Settings → API Keys.`,
-        });
-        return;
-      }
-      const raw = await generateWithByok({
-        providerId: body.providerId,
-        apiKey: entry.apiKey,
-        modelId,
-        systemPrompt: COMPOSE_SYSTEM_INSTRUCTION,
-        userPrompt,
-      });
-      parsed = extractJsonFromText(raw) as { title?: unknown; chords?: unknown; notes?: unknown };
-    } else {
-      const ai = getAiClient();
-      if (!ai) {
-        res.status(503).json({
-          error: 'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets, or connect your own key in Settings → API Keys.',
-        });
-        return;
-      }
-
-      const interaction = await ai.interactions.create({
-        model: MODEL_NAME,
-        store: false,
-        system_instruction: COMPOSE_SYSTEM_INSTRUCTION,
-        input: userPrompt,
-        generation_config: {
-          thinking_level: 'low',
-        },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              title: { type: 'string', description: 'Short 2-4 word clip title.' },
-              chords: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    symbol: { type: 'string', description: 'Chord symbol e.g. Am7, Fmaj7, C, G7.' },
-                    startBeat: { type: 'number' },
-                    durationBeats: { type: 'number' },
-                  },
-                  required: ['symbol', 'startBeat', 'durationBeats'],
-                },
-              },
-              notes: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    pitch: { type: 'integer', description: 'MIDI note number between 53 and 79.' },
-                    startBeat: { type: 'number', description: 'Beat offset starting at 0.' },
-                    durationBeats: { type: 'number', description: 'Duration in beats (0.25 to 4).' },
-                    lyric: { type: 'string', description: 'Single singable syllable or "-" for melisma.' },
-                    velocity: { type: 'number', description: '0.45 to 1.0' },
-                    vibratoDepth: { type: 'number', description: '0.0 to 0.8' },
-                    breathBefore: { type: 'boolean' },
-                  },
-                  required: ['pitch', 'startBeat', 'durationBeats', 'lyric'],
-                },
-              },
-            },
-            required: ['title', 'chords', 'notes'],
-          },
-        },
-      });
-
-      const raw = interaction.output_text?.trim();
-      if (!raw) {
-        res.status(502).json({ error: 'Empty response received from composition model.' });
-        return;
-      }
-      parsed = JSON.parse(raw) as { title?: unknown; chords?: unknown; notes?: unknown };
-    }
+    const parsed = extractJsonFromText(routed.text) as {
+      title?: unknown;
+      chords?: unknown;
+      notes?: unknown;
+    };
 
     if (!Array.isArray(parsed.notes) || parsed.notes.length === 0) {
       res.status(502).json({ error: 'Composition did not return playable notes.' });
@@ -195,10 +167,13 @@ app.post('/api/compose', async (req, res) => {
       title: String(parsed.title || 'AI Phrase').slice(0, 40),
       chords: Array.isArray(parsed.chords) ? parsed.chords.slice(0, 32) : [],
       notes: parsed.notes.slice(0, 128),
+      servedBy: routed.servedBy,
+      routedCapabilities: routed.routedCapabilities,
     });
   } catch (err: unknown) {
+    const status = err instanceof ProviderError && err.status >= 400 && err.status < 600 ? err.status : 500;
     const message = err instanceof Error ? err.message : 'Composition request failed.';
-    res.status(500).json({ error: message });
+    res.status(status).json({ error: message });
   }
 });
 
@@ -219,86 +194,52 @@ app.post('/api/lyrics', async (req, res) => {
   const syllableCount = Math.min(64, Math.max(4, Number(body.syllableCount) || 12));
   const language = String(body.language || 'English').slice(0, 32);
   const userPrompt = `Write ${language} lyrics about "${theme}" split into EXACTLY ${syllableCount} singable syllables.`;
-  const wantsByok = Boolean(body.providerId && body.providerId !== 'server-gemini');
+  const sessionId = extractBearerToken(req.headers.authorization);
+  const preferredProvider =
+    typeof body.providerId === 'string' && body.providerId.trim() ? body.providerId.trim() : 'auto';
+  const preferredModel =
+    typeof body.modelId === 'string' && body.modelId.trim() ? body.modelId.trim() : 'auto';
+  const allowFailover = preferredProvider === 'auto';
+
+  const lyricsSchema = {
+    type: 'object',
+    properties: {
+      fullLine: { type: 'string' },
+      syllables: {
+        type: 'array',
+        items: { type: 'string' },
+      },
+    },
+    required: ['fullLine', 'syllables'],
+  };
 
   try {
-    let parsed: { fullLine?: unknown; syllables?: unknown };
+    const routed = await aiRouter.routeTask({
+      capabilities: capabilitiesForTask('lyrics-json'),
+      systemPrompt: LYRICS_SYSTEM_INSTRUCTION,
+      userPrompt,
+      expectJson: true,
+      jsonSchema: lyricsSchema,
+      sessionId,
+      preferredProvider,
+      preferredModel,
+      allowFailover,
+    });
 
-    if (wantsByok) {
-      if (!isByokProviderId(body.providerId)) {
-        res.status(400).json({ error: 'Unsupported AI provider.' });
-        return;
-      }
-      const modelId = String(body.modelId || '').trim();
-      if (!modelId) {
-        res.status(400).json({ error: 'Please select a model for the chosen provider.' });
-        return;
-      }
-      const sessionId = extractBearerToken(req.headers.authorization);
-      const entry = getByokKeyEntry(sessionId, body.providerId);
-      if (!entry) {
-        res.status(401).json({
-          error: `No active API key connected for ${BYOK_PROVIDERS[body.providerId].name}. Add it in Settings → API Keys.`,
-        });
-        return;
-      }
-      const raw = await generateWithByok({
-        providerId: body.providerId,
-        apiKey: entry.apiKey,
-        modelId,
-        systemPrompt: LYRICS_SYSTEM_INSTRUCTION,
-        userPrompt,
-      });
-      parsed = extractJsonFromText(raw) as { fullLine?: unknown; syllables?: unknown };
-    } else {
-      const ai = getAiClient();
-      if (!ai) {
-        res.status(503).json({
-          error: 'GEMINI_API_KEY is not configured on the server. Add it in Settings > Secrets, or connect your own key in Settings → API Keys.',
-        });
-        return;
-      }
-
-      const interaction = await ai.interactions.create({
-        model: MODEL_NAME,
-        store: false,
-        system_instruction: LYRICS_SYSTEM_INSTRUCTION,
-        input: userPrompt,
-        generation_config: {
-          thinking_level: 'low',
-        },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              fullLine: { type: 'string' },
-              syllables: {
-                type: 'array',
-                items: { type: 'string' },
-              },
-            },
-            required: ['fullLine', 'syllables'],
-          },
-        },
-      });
-
-      const raw = interaction.output_text?.trim();
-      if (!raw) {
-        res.status(502).json({ error: 'Empty response received from lyric model.' });
-        return;
-      }
-      parsed = JSON.parse(raw) as { fullLine?: unknown; syllables?: unknown };
-    }
+    const parsed = extractJsonFromText(routed.text) as { fullLine?: unknown; syllables?: unknown };
 
     res.json({
       fullLine: String(parsed.fullLine || '').slice(0, 400),
-      syllables: Array.isArray(parsed.syllables) ? parsed.syllables.map((s) => String(s).slice(0, 24)).slice(0, 128) : [],
+      syllables: Array.isArray(parsed.syllables)
+        ? parsed.syllables.map((s) => String(s).slice(0, 24)).slice(0, 128)
+        : [],
+      servedBy: routed.servedBy,
+      routedCapabilities: routed.routedCapabilities,
     });
   } catch (err: unknown) {
+    const status = err instanceof ProviderError && err.status >= 400 && err.status < 600 ? err.status : 500;
     const message = err instanceof Error ? err.message : 'Lyric generation failed.';
-    res.status(500).json({ error: message });
+    res.status(status).json({ error: message });
   }
 });
 
@@ -391,62 +332,43 @@ app.post('/api/studio-sync/text', async (req, res) => {
         ? selectedToolkit.user
         : `Write ${language} song lyrics for a ${durationSeconds}-second track in ${keySignature} at ${bpm} BPM. Theme: ${prompt}.${styleContext ? ` Musical style: ${styleContext}.` : ''}`;
 
-  const wantsByok = Boolean(body.providerId && body.providerId !== 'server-gemini');
+  const sessionId = extractBearerToken(req.headers.authorization);
+  const preferredProvider =
+    typeof body.providerId === 'string' && body.providerId.trim() ? body.providerId.trim() : 'auto';
+  const preferredModel =
+    typeof body.modelId === 'string' && body.modelId.trim() ? body.modelId.trim() : 'auto';
+  const allowFailover = preferredProvider === 'auto';
 
   try {
-    let text = '';
-    if (wantsByok) {
-      if (!isByokProviderId(body.providerId)) {
-        res.status(400).json({ error: 'Unsupported AI provider.' });
-        return;
-      }
-      const modelId = String(body.modelId || '').trim();
-      if (!modelId) {
-        res.status(400).json({ error: 'Please select a model for the chosen provider.' });
-        return;
-      }
-      const sessionId = extractBearerToken(req.headers.authorization);
-      const entry = getByokKeyEntry(sessionId, body.providerId);
-      if (!entry) {
-        res.status(401).json({
-          error: `No active API key connected for ${BYOK_PROVIDERS[body.providerId].name}. Add it in Settings → API Keys.`,
-        });
-        return;
-      }
-      text = await generateWithByok({
-        providerId: body.providerId,
-        apiKey: entry.apiKey,
-        modelId,
-        systemPrompt,
-        userPrompt,
-      });
-    } else {
-      const ai = getAiClient();
-      if (!ai) {
-        res.status(503).json({
-          error: 'GEMINI_API_KEY is not configured on the server. Connect a BYOK key in Settings or add a local model.',
-        });
-        return;
-      }
-      const interaction = await ai.interactions.create({
-        model: MODEL_NAME,
-        store: false,
-        system_instruction: systemPrompt,
-        input: userPrompt,
-        generation_config: { thinking_level: 'low' },
-      });
-      text = interaction.output_text?.trim() || '';
-    }
+    const routed = await aiRouter.routeTask({
+      capabilities: capabilitiesForTask(
+        mode === 'toolkit' ? 'toolkit' : mode === 'style' ? 'style' : 'lyrics-text',
+        task
+      ),
+      systemPrompt,
+      userPrompt,
+      expectJson: false,
+      sessionId,
+      preferredProvider,
+      preferredModel,
+      allowFailover,
+    });
 
+    const text = routed.text.trim();
     if (!text) {
       res.status(502).json({ error: 'Model returned an empty response.' });
       return;
     }
 
-    res.json({ text: text.trim().slice(0, mode === 'style' ? 1200 : 6000) });
+    res.json({
+      text: text.slice(0, mode === 'style' ? 1200 : 6000),
+      servedBy: routed.servedBy,
+      routedCapabilities: routed.routedCapabilities,
+    });
   } catch (err: unknown) {
+    const status = err instanceof ProviderError && err.status >= 400 && err.status < 600 ? err.status : 500;
     const message = err instanceof Error ? err.message : 'Studio Sync generation failed.';
-    res.status(500).json({ error: message });
+    res.status(status).json({ error: message });
   }
 });
 

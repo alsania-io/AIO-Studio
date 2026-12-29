@@ -1,4 +1,8 @@
 import crypto from 'node:crypto';
+import {
+  extractModalitiesFromPayload,
+  type ModelModality,
+} from '../src/utils/modelModalities.js';
 
 export type AceMusicProviderId = 'acemusic' | 'acedata';
 
@@ -39,6 +43,8 @@ export interface AceMusicModel {
   supportedTasks?: AceStepTaskType[];
   vramHint?: string;
   tier?: 'xl-turbo' | 'xl-sft' | 'xl-base' | 'cloud';
+  inputModalities?: ModelModality[];
+  outputModalities?: ModelModality[];
 }
 
 /**
@@ -60,6 +66,8 @@ export const ACE_STEP_XL_MODELS: AceMusicModel[] = [
     vramHint: '12–20 GB VRAM',
     tier: 'xl-turbo',
     capabilities: ['Text-to-Music', 'Lyrics', '8-Step Fast'],
+    inputModalities: ['text'],
+    outputModalities: ['audio'],
   },
   {
     id: 'acestep-v15-xl-sft',
@@ -76,6 +84,8 @@ export const ACE_STEP_XL_MODELS: AceMusicModel[] = [
     vramHint: '16–24 GB VRAM',
     tier: 'xl-sft',
     capabilities: ['Text-to-Music', 'Lyrics', 'Studio CFG'],
+    inputModalities: ['text'],
+    outputModalities: ['audio'],
   },
   {
     id: 'acestep-v15-xl-base',
@@ -92,6 +102,8 @@ export const ACE_STEP_XL_MODELS: AceMusicModel[] = [
     vramHint: '16–24 GB VRAM',
     tier: 'xl-base',
     capabilities: ['Text-to-Music', 'Cover', 'Repaint', 'Extract'],
+    inputModalities: ['text', 'audio'],
+    outputModalities: ['audio'],
   },
 ];
 
@@ -284,11 +296,15 @@ export function normalizeModelsResponse(payload: unknown): AceMusicModel[] {
   const models: AceMusicModel[] = [];
   for (const item of rawList) {
     if (typeof item === 'string' && item.trim()) {
+      const id = item.trim();
+      const modalities = extractModalitiesFromPayload({ id }, { protocol: 'acestep' });
       models.push({
-        id: item.trim(),
-        name: item.trim(),
+        id,
+        name: id,
         description: 'Online ACE Music model',
         capabilities: ['Text-to-Music', 'Lyrics'],
+        inputModalities: modalities.inputModalities,
+        outputModalities: modalities.outputModalities,
       });
       continue;
     }
@@ -296,14 +312,21 @@ export function normalizeModelsResponse(payload: unknown): AceMusicModel[] {
     const m = item as Record<string, unknown>;
     const id = String(m.id || m.model || m.name || '').trim();
     if (!id) continue;
+    const caps = Array.isArray(m.capabilities)
+      ? m.capabilities.map(String).slice(0, 6)
+      : ['Text-to-Music', 'Lyrics'];
+    const modalities = extractModalitiesFromPayload(
+      { ...m, id },
+      { protocol: 'acestep', supportedTasks: caps }
+    );
     models.push({
       id,
       name: String(m.name || m.display_name || id).trim(),
       description: String(m.description || 'Online ACE Music generation model').slice(0, 180),
       maxDurationSec: typeof m.max_duration === 'number' ? m.max_duration : undefined,
-      capabilities: Array.isArray(m.capabilities)
-        ? m.capabilities.map(String).slice(0, 6)
-        : ['Text-to-Music', 'Lyrics'],
+      capabilities: caps,
+      inputModalities: modalities.inputModalities,
+      outputModalities: modalities.outputModalities,
     });
   }
   return models;

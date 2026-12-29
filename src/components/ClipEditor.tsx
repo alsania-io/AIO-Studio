@@ -35,6 +35,7 @@ import {
   samplePitchCurve,
   snapBeat,
 } from '../utils/music';
+import { formatModalityIoText } from '../utils/modelModalities';
 
 interface ClipEditorProps {
   track: StudioTrack | null;
@@ -548,7 +549,11 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
                 >
                   {lyricModelOptions.map((opt) => (
                     <option key={`${opt.providerId}::${opt.modelId}`} value={`${opt.providerId}::${opt.modelId}`}>
-                      {opt.label}
+                      {opt.providerId === 'auto'
+                        ? `${opt.label} · Task Failover`
+                        : `${opt.label} · ${formatModalityIoText(opt.inputModalities, opt.outputModalities, opt.modelId, {
+                            providerId: opt.providerId === 'server-gemini' ? 'gemini' : opt.providerId,
+                          })}`}
                     </option>
                   ))}
                 </select>

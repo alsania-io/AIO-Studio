@@ -504,7 +504,9 @@ export default function App() {
 
         if (latestVaultSnapshot && (!latestVaultSnapshot.serverGeminiConfigured || activeAiModel.providerId === 'server-gemini')) {
           const available = getAvailableModelSelections(latestVaultSnapshot);
-          const nonServer = available.find((s) => s.providerId !== 'server-gemini');
+          const nonServer = available.find(
+            (s) => s.providerId !== 'server-gemini' && s.providerId !== 'auto'
+          );
           if (nonServer) setActiveAiModel(nonServer);
         }
 

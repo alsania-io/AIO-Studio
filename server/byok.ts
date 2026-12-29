@@ -1,4 +1,9 @@
 import crypto from 'node:crypto';
+import {
+  extractModalitiesFromPayload,
+  inferModelModalities,
+  type ModelModality,
+} from '../src/utils/modelModalities.js';
 
 export type ByokProviderId =
   | 'openai'
@@ -28,6 +33,8 @@ export interface ByokModelInfo {
   name: string;
   providerId: ByokProviderId;
   contextLength?: number;
+  inputModalities?: ModelModality[];
+  outputModalities?: ModelModality[];
 }
 
 export interface ByokStoredKey {
@@ -290,16 +297,31 @@ export function normalizeByokModels(providerId: ByokProviderId, payload: unknown
   const root = payload as Record<string, unknown>;
   const models: ByokModelInfo[] = [];
   const seen = new Set<string>();
+  const protocol = BYOK_PROVIDERS[providerId]?.protocol;
 
-  const pushModel = (idRaw: string, nameRaw?: string, contextLength?: number) => {
+  const pushModel = (
+    idRaw: string,
+    nameRaw?: string,
+    contextLength?: number,
+    rawItem?: unknown
+  ) => {
     const id = idRaw.trim();
     if (!id || seen.has(id)) return;
     seen.add(id);
+    const modalities =
+      rawItem && typeof rawItem === 'object'
+        ? extractModalitiesFromPayload(
+            { ...(rawItem as Record<string, unknown>), id },
+            { providerId, protocol }
+          )
+        : inferModelModalities(id, nameRaw, { providerId, protocol });
     models.push({
       id,
       name: (nameRaw || id).trim(),
       providerId,
       contextLength,
+      inputModalities: modalities.inputModalities,
+      outputModalities: modalities.outputModalities,
     });
   };
 
@@ -318,7 +340,8 @@ export function normalizeByokModels(providerId: ByokProviderId, payload: unknown
       pushModel(
         shortId,
         typeof m.displayName === 'string' ? m.displayName : shortId,
-        typeof m.inputTokenLimit === 'number' ? m.inputTokenLimit : undefined
+        typeof m.inputTokenLimit === 'number' ? m.inputTokenLimit : undefined,
+        m
       );
     }
   } else {
@@ -353,7 +376,7 @@ export function normalizeByokModels(providerId: ByokProviderId, payload: unknown
           : typeof m.context_window === 'number'
             ? m.context_window
             : undefined;
-      pushModel(id, label, ctxLen);
+      pushModel(id, label, ctxLen, m);
     }
   }
 

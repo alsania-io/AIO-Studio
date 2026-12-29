@@ -18,6 +18,11 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import {
+  extractModalitiesFromPayload,
+  formatModalityIoVerbose,
+  type ModelModality,
+} from '../utils/modelModalities';
 
 export type AceStepTaskType = 'text2music' | 'cover' | 'repaint' | 'extract';
 export type AceStepAudioFormat = 'wav' | 'mp3' | 'flac';
@@ -38,6 +43,8 @@ export interface OnlineAceModel {
   supportedTasks?: AceStepTaskType[];
   vramHint?: string;
   tier?: 'xl-turbo' | 'xl-sft' | 'xl-base' | 'cloud';
+  inputModalities?: ModelModality[];
+  outputModalities?: ModelModality[];
 }
 
 export interface AceMusicStatusState {
@@ -79,6 +86,8 @@ const FALLBACK_XL_MODELS: OnlineAceModel[] = [
     vramHint: '12–20 GB VRAM',
     tier: 'xl-turbo',
     capabilities: ['Text-to-Music', 'Lyrics', '8-Step Fast'],
+    inputModalities: ['text'],
+    outputModalities: ['audio'],
   },
   {
     id: 'acestep-v15-xl-sft',
@@ -95,6 +104,8 @@ const FALLBACK_XL_MODELS: OnlineAceModel[] = [
     vramHint: '16–24 GB VRAM',
     tier: 'xl-sft',
     capabilities: ['Text-to-Music', 'Lyrics', 'Studio CFG'],
+    inputModalities: ['text'],
+    outputModalities: ['audio'],
   },
   {
     id: 'acestep-v15-xl-base',
@@ -111,6 +122,8 @@ const FALLBACK_XL_MODELS: OnlineAceModel[] = [
     vramHint: '16–24 GB VRAM',
     tier: 'xl-base',
     capabilities: ['Text-to-Music', 'Cover', 'Repaint', 'Extract'],
+    inputModalities: ['text', 'audio'],
+    outputModalities: ['audio'],
   },
 ];
 
@@ -439,21 +452,28 @@ export const AceMusicModal: React.FC<AceMusicModalProps> = ({
           const parsed: OnlineAceModel[] = [];
           for (const item of list) {
             if (typeof item === 'string' && item.trim()) {
+              const id = item.trim();
+              const modalities = extractModalitiesFromPayload({ id }, { protocol: 'acestep' });
               parsed.push({
-                id: item.trim(),
-                name: item.trim(),
+                id,
+                name: id,
                 description: 'Loaded on local acestep-api server',
                 capabilities: ['Local'],
+                inputModalities: modalities.inputModalities,
+                outputModalities: modalities.outputModalities,
               });
             } else if (item && typeof item === 'object') {
               const rec = item as Record<string, unknown>;
               const id = String(rec.id || rec.model || rec.name || '').trim();
               if (!id) continue;
+              const modalities = extractModalitiesFromPayload({ ...rec, id }, { protocol: 'acestep' });
               parsed.push({
                 id,
                 name: String(rec.name || id).trim(),
                 description: String(rec.description || 'Loaded on local acestep-api server').slice(0, 160),
                 capabilities: ['Local'],
+                inputModalities: modalities.inputModalities,
+                outputModalities: modalities.outputModalities,
               });
             }
           }
@@ -1092,6 +1112,12 @@ export const AceMusicModal: React.FC<AceMusicModalProps> = ({
                 const active = m.id === activeModel.id;
                 const stepsLabel = m.defaultSteps ? `${m.defaultSteps} steps` : null;
                 const cfgLabel = m.supportsCfg === false ? 'CFG 1.0' : m.defaultGuidanceScale ? `CFG ${m.defaultGuidanceScale}` : null;
+                const ioLabel = formatModalityIoVerbose(
+                  m.inputModalities,
+                  m.outputModalities,
+                  m.id,
+                  { protocol: 'acestep', supportedTasks: m.supportedTasks }
+                );
                 return (
                   <button
                     type="button"
@@ -1110,6 +1136,7 @@ export const AceMusicModal: React.FC<AceMusicModalProps> = ({
                       )}
                     </div>
                     <div className="truncate font-mono text-[10px] text-[#7F8B9F]">{m.id}</div>
+                    <div className="truncate font-mono text-[9px] text-[#A8B3C5] mt-0.5">{ioLabel}</div>
                     <p className="mt-1 line-clamp-2 text-[10px] text-[#8B95A7] leading-snug">{m.description}</p>
                     {(stepsLabel || cfgLabel || m.vramHint) && (
                       <div className="mt-1.5 flex flex-wrap gap-x-2 gap-y-0.5 font-mono text-[9px] text-[#9AA6BA]">
