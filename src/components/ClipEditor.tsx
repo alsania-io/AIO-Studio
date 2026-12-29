@@ -55,8 +55,8 @@ interface ClipEditorProps {
 
 const KEY_MIN = 36; // C2
 const KEY_MAX = 84; // C6
-const KEY_HEIGHT = 19;
-const KEYBOARD_WIDTH = 56;
+const KEY_HEIGHT = 20;
+const KEYBOARD_WIDTH_CLASS = 'w-[44px] sm:w-[56px]';
 
 const LANE_META: { id: ParameterLane; label: string; color: string }[] = [
   { id: 'dynamics', label: 'Dynamics', color: '#10B981' },
@@ -177,7 +177,7 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
     }
   };
 
-  const handleGridMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleGridPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget && tool !== 'pitch') return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
@@ -221,13 +221,15 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
       };
 
       recordPoint(e.clientX, e.clientY);
-      const onMove = (ev: MouseEvent) => recordPoint(ev.clientX, ev.clientY);
+      const onMove = (ev: PointerEvent) => recordPoint(ev.clientX, ev.clientY);
       const onUp = () => {
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
       };
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onUp);
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
       return;
     }
 
@@ -253,7 +255,7 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
   };
 
   const startNoteDrag = (
-    e: React.MouseEvent,
+    e: React.PointerEvent,
     note: MidiNote,
     mode: 'move' | 'resize' | 'vibrato'
   ) => {
@@ -261,6 +263,14 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
     if (tool === 'erase') {
       commitNotes((notes) => notes.filter((n) => n.id !== note.id));
       return;
+    }
+    const targetEl = e.currentTarget as HTMLElement;
+    if (targetEl.setPointerCapture) {
+      try {
+        targetEl.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if unsupported
+      }
     }
     setSelectedNoteId(note.id);
     if (mode === 'move') onPreviewNote(track, clip, note);
@@ -272,7 +282,7 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
     const origDur = note.durationBeats;
     const origVib = note.vibratoDepth;
 
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
 
@@ -301,14 +311,16 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
     };
 
     const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
-  const handleLaneDraw = (e: React.MouseEvent<SVGSVGElement>) => {
+  const handleLaneDraw = (e: React.PointerEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const apply = (clientX: number, clientY: number) => {
       const b = Math.max(0, Math.min(clip.durationBeats, Math.round(((clientX - rect.left) / rect.width) * clip.durationBeats * 8) / 8));
@@ -326,13 +338,15 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
       });
     };
     apply(e.clientX, e.clientY);
-    const onMove = (ev: MouseEvent) => apply(ev.clientX, ev.clientY);
+    const onMove = (ev: PointerEvent) => apply(ev.clientX, ev.clientY);
     const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   // Build expressive pitch curve polyline across notes
@@ -581,11 +595,11 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
           el.scrollTop = (KEY_MAX - 74) * KEY_HEIGHT;
         }
       }}>
-        <div className="flex" style={{ width: KEYBOARD_WIDTH + totalWidth, height: totalHeight }}>
+        <div className="flex w-max" style={{ height: totalHeight }}>
           {/* Sticky Vertical Piano Keyboard */}
           <div
-            className="sticky left-0 z-20 shrink-0 border-r border-[#252C3B] bg-[#10141C] select-none"
-            style={{ width: KEYBOARD_WIDTH, height: totalHeight }}
+            className={`sticky left-0 z-20 shrink-0 border-r border-[#252C3B] bg-[#10141C] select-none ${KEYBOARD_WIDTH_CLASS}`}
+            style={{ height: totalHeight }}
           >
             {pitches.map((p) => {
               const black = isBlackKey(p);
@@ -593,7 +607,8 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
               return (
                 <button
                   key={p}
-                  onMouseDown={() =>
+                  type="button"
+                  onPointerDown={() =>
                     onPreviewNote(track, clip, {
                       id: 'preview',
                       pitch: p,
@@ -604,10 +619,10 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
                       vibratoDepth: 0.15,
                     })
                   }
-                  className={`flex w-full items-center justify-end border-b border-[#1D2330] pr-1.5 font-mono text-[9px] transition-colors ${
+                  className={`flex w-full items-center justify-end border-b border-[#1D2330] pr-1 sm:pr-1.5 font-mono text-[9px] transition-colors touch-none ${
                     black
-                      ? 'bg-[#121620] text-[#647084] hover:bg-[#1D2434]'
-                      : 'bg-[#1F2634] text-[#B8C1D1] hover:bg-[#2A3346]'
+                      ? 'bg-[#121620] text-[#647084] hover:bg-[#1D2434] active:bg-[#273146]'
+                      : 'bg-[#1F2634] text-[#B8C1D1] hover:bg-[#2A3346] active:bg-[#354159]'
                   } ${isC ? 'font-semibold text-emerald-300' : ''}`}
                   style={{ height: KEY_HEIGHT }}
                 >
@@ -619,13 +634,13 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
 
           {/* Note & Pitch Canvas */}
           <div
-            onMouseDown={handleGridMouseDown}
+            onPointerDown={handleGridPointerDown}
             onDoubleClick={handleGridDoubleClick}
-            className={`relative ${
+            className={`relative shrink-0 ${
               tool === 'pencil'
-                ? 'cursor-crosshair'
+                ? 'cursor-crosshair touch-none'
                 : tool === 'pitch'
-                ? 'cursor-crosshair'
+                ? 'cursor-crosshair touch-none'
                 : tool === 'erase'
                 ? 'cursor-not-allowed'
                 : 'cursor-default'
@@ -667,14 +682,14 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
               return (
                 <div
                   key={note.id}
-                  onMouseDown={(e) =>
+                  onPointerDown={(e) =>
                     startNoteDrag(e, note, tool === 'vibrato' ? 'vibrato' : 'move')
                   }
                   onDoubleClick={(e) => {
                     e.stopPropagation();
                     if (isVocalTrack) setEditingNoteId(note.id);
                   }}
-                  className={`absolute flex items-center overflow-hidden rounded-[4px] border px-1.5 select-none transition-shadow ${
+                  className={`absolute flex items-center overflow-hidden rounded-[4px] border px-1.5 select-none transition-shadow touch-none ${
                     selected ? 'ring-1 ring-white z-10' : ''
                   }`}
                   style={{
@@ -696,7 +711,7 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
                     <input
                       autoFocus
                       defaultValue={note.lyric}
-                      onMouseDown={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => e.stopPropagation()}
                       onBlur={(e) => {
                         const val = e.target.value.trim();
                         commitNotes((notes) =>
@@ -723,10 +738,10 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
                     </span>
                   )}
 
-                  {/* Resize Right Edge */}
+                  {/* Resize Right Edge (wider on touch screens) */}
                   <div
-                    onMouseDown={(e) => startNoteDrag(e, note, 'resize')}
-                    className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40"
+                    onPointerDown={(e) => startNoteDrag(e, note, 'resize')}
+                    className="absolute right-0 top-0 bottom-0 w-3.5 sm:w-2 cursor-ew-resize hover:bg-white/40 active:bg-white/50 touch-none"
                   />
                 </div>
               );
@@ -793,12 +808,12 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
               Reset Pitch Curve
             </button>
           </div>
-          <div className="flex-1 overflow-x-auto px-[56px]">
+          <div className="flex-1 overflow-x-auto pl-[44px] sm:pl-[56px]">
             <svg
-              onMouseDown={handleLaneDraw}
+              onPointerDown={handleLaneDraw}
               width={totalWidth}
               height={68}
-              className="block cursor-crosshair select-none"
+              className="block cursor-crosshair select-none touch-none"
             >
               <line x1={0} y1={34} x2={totalWidth} y2={34} stroke="#1D2432" strokeDasharray="3 3" />
               {laneArea && (

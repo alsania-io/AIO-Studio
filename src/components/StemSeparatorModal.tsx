@@ -324,7 +324,7 @@ export const StemSeparatorModal: React.FC<StemSeparatorModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[#2C3546] bg-[#11151E] shadow-2xl">
+      <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[#2C3546] bg-[#11151E] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#252C3B] bg-[#141923] px-5 py-3.5">
           <div className="flex items-center gap-2.5">

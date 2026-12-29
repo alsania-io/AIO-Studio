@@ -77,6 +77,7 @@ export interface LibraryMeta {
   legacyMissingAudioCount: number;
   lastSingleProjectExportAt?: string;
   lastFullLibraryExportAt?: string;
+  lastSettingsBackupAt?: string;
   lastSyncAt?: string;
   syncProvider?: 'folder' | 'gdrive' | null;
   syncFolderName?: string;
@@ -91,6 +92,8 @@ export interface StudioPreferences {
   defaultNewBpm: number;
   defaultNewKey: string;
   reducedMotion: boolean;
+  secretStoreAutoLockMinutes: 0 | 5 | 15 | 30 | 60;
+  secretStoreClearOnLock: boolean;
 }
 
 export const DEFAULT_LIBRARY_META: LibraryMeta = {
@@ -110,6 +113,8 @@ export const DEFAULT_STUDIO_PREFERENCES: StudioPreferences = {
   defaultNewBpm: 112,
   defaultNewKey: 'A minor',
   reducedMotion: false,
+  secretStoreAutoLockMinutes: 15,
+  secretStoreClearOnLock: true,
 };
 
 export interface MissingAudioClipInfo {
@@ -517,6 +522,18 @@ export function loadPreferences(): StudioPreferences {
           ? parsed.defaultNewKey
           : DEFAULT_STUDIO_PREFERENCES.defaultNewKey,
       reducedMotion: Boolean(parsed.reducedMotion),
+      secretStoreAutoLockMinutes:
+        parsed.secretStoreAutoLockMinutes === 0 ||
+        parsed.secretStoreAutoLockMinutes === 5 ||
+        parsed.secretStoreAutoLockMinutes === 15 ||
+        parsed.secretStoreAutoLockMinutes === 30 ||
+        parsed.secretStoreAutoLockMinutes === 60
+          ? parsed.secretStoreAutoLockMinutes
+          : DEFAULT_STUDIO_PREFERENCES.secretStoreAutoLockMinutes,
+      secretStoreClearOnLock:
+        typeof parsed.secretStoreClearOnLock === 'boolean'
+          ? parsed.secretStoreClearOnLock
+          : DEFAULT_STUDIO_PREFERENCES.secretStoreClearOnLock,
     };
   } catch {
     return { ...DEFAULT_STUDIO_PREFERENCES };

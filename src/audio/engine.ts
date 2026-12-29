@@ -474,6 +474,7 @@ export class StudioAudioEngine {
   private projectRef: StudioProject | null = null;
   private metronomeEnabled = false;
   private onBeatUpdate: ((beat: number) => void) | null = null;
+  private unlocked = false;
 
   public ensureContext(): AudioContext {
     if (!this.ctx) {
@@ -524,10 +525,34 @@ export class StudioAudioEngine {
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
     }
 
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+    if (this.ctx.state === 'suspended' || (this.ctx.state as string) === 'interrupted') {
+      void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  /**
+   * Unlocks Web Audio hardware playback inside a user gesture handler.
+   * Required on iOS Safari and mobile browsers where AudioContext starts suspended
+   * or transitions to 'interrupted' after app switching or incoming calls.
+   */
+  public unlock(): void {
+    try {
+      const ctx = this.ensureContext();
+      if (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted') {
+        void ctx.resume().catch(() => {});
+      }
+      if (!this.unlocked) {
+        const buffer = ctx.createBuffer(1, 1, ctx.sampleRate || 22050);
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+        source.start(0);
+        this.unlocked = true;
+      }
+    } catch {
+      // ignore if audio hardware is unavailable
+    }
   }
 
   private getOrCreateBus(track: StudioTrack): TrackAudioBus {
@@ -622,6 +647,7 @@ export class StudioAudioEngine {
   }
 
   public previewNote(track: StudioTrack, clip: StudioClip, note: MidiNote, bpm: number): void {
+    this.unlock();
     const ctx = this.ensureContext();
     const bus = this.getOrCreateBus(track);
     this.syncProject(this.projectRef || {
@@ -635,6 +661,7 @@ export class StudioAudioEngine {
 
   public start(project: StudioProject, fromBeat: number, onBeatUpdate: (beat: number) => void): void {
     this.stop();
+    this.unlock();
     const ctx = this.ensureContext();
     this.projectRef = project;
     this.syncProject(project);

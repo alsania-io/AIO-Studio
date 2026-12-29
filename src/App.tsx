@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SlidersHorizontal, Sparkles, Users } from 'lucide-react';
+import { Pause, Play, SkipBack, SlidersHorizontal, Sparkles, Square, Users } from 'lucide-react';
 import {
   ChordBlock,
   MidiDeviceSummary,
@@ -14,7 +14,7 @@ import {
 import { DEFAULT_FX, createDemoProject, createFlatParameters } from './data/demoProject';
 import { getVoiceById } from './data/voices';
 import { studioAudio } from './audio/engine';
-import { chordSymbolToMidi, generateId, mapLyricsOntoNotes, secondsToBeats } from './utils/music';
+import { chordSymbolToMidi, formatBarBeat, generateId, mapLyricsOntoNotes, secondsToBeats } from './utils/music';
 import { exportProjectToMidi, parseMidiFile } from './utils/midi';
 import { renderProjectToWav } from './utils/wavExport';
 import { extractNotesFromAudioBuffer, extractWaveformPeaks } from './utils/pitchDetect';
@@ -38,12 +38,31 @@ import {
   ActiveAiModelSelection,
   ByokVaultState,
   SERVER_GEMINI_SELECTION,
+  getAvailableModelSelections,
 } from './types/byok';
 import {
   StudioSyncState,
   loadStudioSyncState,
+  providerTokenKey,
   saveStudioSyncState,
 } from './types/studioSync';
+import {
+  EncryptedSecretVaultEnvelope,
+  SecretEntry,
+  UpsertSecretInput,
+  changeVaultPassphrase,
+  createEncryptedVault,
+  encryptVaultPayload,
+  unlockEncryptedVault,
+  upsertSecretEntry,
+  validateEncryptedVaultEnvelope,
+} from './types/secretStore';
+import {
+  RestoreSettingsSelection,
+  UserSettingsBackupEnvelope,
+  buildUserSettingsBackup,
+  getSettingsBackupFilename,
+} from './types/settingsBackup';
 import {
   AppView,
   DEFAULT_LIBRARY_META,
@@ -71,8 +90,10 @@ import {
   deleteAudioBlobsForProject,
   deleteLegacyLocalStorageKey,
   deleteProjectRecord,
+  deleteSecretVaultEnvelope,
   deleteTrashRecord,
   getAudioBlob,
+  getSecretVaultEnvelope,
   hydrateAndMigrateLibrary,
   importFullLibraryBundle,
   inspectSyncFolder,
@@ -80,6 +101,7 @@ import {
   pickSyncFolder,
   putMeta,
   putProject,
+  putSecretVaultEnvelope,
   putTrash,
   saveAudioBlob,
   syncWithFolder,
@@ -152,7 +174,9 @@ export default function App() {
   const [isExportingWav, setIsExportingWav] = useState(false);
   const [isRecordingMic, setIsRecordingMic] = useState(false);
 
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('voices');
   const [composeOpen, setComposeOpen] = useState(false);
   const [linuxModalOpen, setLinuxModalOpen] = useState(false);
@@ -160,7 +184,7 @@ export default function App() {
   const [activeView, setActiveView] = useState<AppView>(() => loadPreferences().startupView);
   const [tabletDrawerOpen, setTabletDrawerOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
-  const [settingsCategory, setSettingsCategory] = useState<'models' | 'workspace' | 'audio' | 'accounts' | 'data'>('models');
+  const [settingsCategory, setSettingsCategory] = useState<'models' | 'secrets' | 'workspace' | 'audio' | 'accounts' | 'data'>('models');
   const [studioSyncState, setStudioSyncState] = useState<StudioSyncState>(loadStudioSyncState);
   const [syncRuntimeTokens, setSyncRuntimeTokens] = useState<Record<string, string>>({});
   const [stemModalOpen, setStemModalOpen] = useState(false);
@@ -185,6 +209,22 @@ export default function App() {
   const [syncFolderHandle, setSyncFolderHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [folderSyncBusy, setFolderSyncBusy] = useState(false);
   const [syncDiffs, setSyncDiffs] = useState<SyncDiffItem[]>([]);
+
+  // Encrypted Secret Store (Web Crypto AES-256-GCM envelope in IndexedDB; key & decrypted values stay in JS memory only)
+  const [secretVaultEnvelope, setSecretVaultEnvelope] = useState<EncryptedSecretVaultEnvelope | null>(null);
+  const [secretVaultLoading, setSecretVaultLoading] = useState(true);
+  const [secretUnlocked, setSecretUnlocked] = useState(false);
+  const [secretEntries, setSecretEntries] = useState<SecretEntry[]>([]);
+  const [secretApplying, setSecretApplying] = useState(false);
+  const secretVaultKeyRef = useRef<CryptoKey | null>(null);
+  const byokSessionIdRef = useRef<string | null>(byokSessionId);
+  const aceSessionIdRef = useRef<string | null>(aceSessionId);
+  useEffect(() => {
+    byokSessionIdRef.current = byokSessionId;
+  }, [byokSessionId]);
+  useEffect(() => {
+    aceSessionIdRef.current = aceSessionId;
+  }, [aceSessionId]);
 
   const [midiDevices, setMidiDevices] = useState<MidiDeviceSummary[]>([]);
   const [midiError, setMidiError] = useState<string | null>(null);
@@ -239,6 +279,21 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-reduced-motion', prefs.reducedMotion ? 'true' : 'false');
   }, [prefs.reducedMotion]);
+
+  // Unlock Web Audio hardware playback on first user gesture (required on iOS Safari & mobile Chrome)
+  useEffect(() => {
+    const unlockOnce = () => {
+      studioAudio.unlock();
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('touchstart', unlockOnce);
+    };
+    window.addEventListener('pointerdown', unlockOnce, { passive: true, once: true });
+    window.addEventListener('touchstart', unlockOnce, { passive: true, once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('touchstart', unlockOnce);
+    };
+  }, []);
 
   // Rehydrate audio blobs from IndexedDB for the active project
   const hydrateAudioForProject = useCallback(async (proj: StudioProject, knownAudioIds: Set<string>) => {
@@ -299,6 +354,463 @@ export default function App() {
   useEffect(() => {
     void refreshLibrary();
   }, [refreshLibrary]);
+
+  // Load encrypted Secret Store metadata envelope on mount (stays locked until user enters passphrase)
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const env = await getSecretVaultEnvelope();
+        if (!cancelled) setSecretVaultEnvelope(env);
+      } catch {
+        if (!cancelled) setSecretVaultEnvelope(null);
+      } finally {
+        if (!cancelled) setSecretVaultLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const applySecretEntriesToStudio = useCallback(
+    async (entriesToApply: SecretEntry[], quiet = false) => {
+      const connectable = entriesToApply.filter((e) => e.kind !== 'custom');
+      if (connectable.length === 0) return;
+
+      setSecretApplying(true);
+      let appliedCount = 0;
+      let failedCount = 0;
+      const runtimePatch: Record<string, string> = {};
+      let currentByokSession = byokSessionIdRef.current;
+      let latestVaultSnapshot: ByokVaultState | null = null;
+
+      try {
+        for (const entry of connectable) {
+          if (entry.kind === 'custom-provider') {
+            let matchedId = entry.customProviderId;
+            if (!matchedId && entry.baseUrl) {
+              const norm = entry.baseUrl.replace(/\/+$/, '').toLowerCase();
+              matchedId = studioSyncState.byokProviders.find(
+                (cp) => cp.baseUrl.replace(/\/+$/, '').toLowerCase() === norm
+              )?.id;
+            }
+            if (matchedId) {
+              runtimePatch[providerTokenKey(matchedId)] = entry.value;
+              appliedCount += 1;
+            }
+            continue;
+          }
+
+          if (entry.kind === 'byok-official' && entry.providerId) {
+            try {
+              const res = await fetch('/api/byok/connect', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(currentByokSession ? { Authorization: `Bearer ${currentByokSession}` } : {}),
+                },
+                body: JSON.stringify({ providerId: entry.providerId, apiKey: entry.value }),
+              });
+              const data = await res.json();
+              if (!res.ok) {
+                failedCount += 1;
+                continue;
+              }
+              if (typeof data.sessionId === 'string') {
+                currentByokSession = data.sessionId;
+                byokSessionIdRef.current = data.sessionId;
+                setByokSessionId(data.sessionId);
+              }
+              latestVaultSnapshot = {
+                providers: Array.isArray(data.providers) ? data.providers : byokVault.providers,
+                connections: Array.isArray(data.connections) ? data.connections : [],
+                serverGeminiConfigured: Boolean(data.serverGeminiConfigured),
+              };
+              setByokVault(latestVaultSnapshot);
+              appliedCount += 1;
+            } catch {
+              failedCount += 1;
+            }
+            continue;
+          }
+
+          if (entry.kind === 'acemusic') {
+            try {
+              const res = await fetch('/api/acemusic/connect', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token: entry.value }),
+              });
+              const data = await res.json();
+              if (!res.ok) {
+                failedCount += 1;
+                continue;
+              }
+              const nextAceSession = typeof data.sessionId === 'string' ? data.sessionId : null;
+              aceSessionIdRef.current = nextAceSession;
+              setAceSessionId(nextAceSession);
+              setAceMusicStatus({
+                connected: true,
+                source: 'session',
+                providerId: data.providerId || 'acemusic',
+                baseUrl: data.baseUrl || 'https://api.acemusic.ai',
+                models: Array.isArray(data.models) ? data.models : [],
+              });
+              appliedCount += 1;
+            } catch {
+              failedCount += 1;
+            }
+          }
+        }
+
+        if (Object.keys(runtimePatch).length > 0) {
+          setSyncRuntimeTokens((prev) => ({ ...prev, ...runtimePatch }));
+        }
+
+        if (latestVaultSnapshot && (!latestVaultSnapshot.serverGeminiConfigured || activeAiModel.providerId === 'server-gemini')) {
+          const available = getAvailableModelSelections(latestVaultSnapshot);
+          const nonServer = available.find((s) => s.providerId !== 'server-gemini');
+          if (nonServer) setActiveAiModel(nonServer);
+        }
+
+        if (!quiet || failedCount > 0) {
+          if (failedCount > 0 && appliedCount > 0) {
+            notify(`Loaded ${appliedCount} key(s) into AIO Studio; ${failedCount} failed verification.`);
+          } else if (failedCount > 0) {
+            notify(`Could not verify ${failedCount} stored key(s). Check key validity or network.`);
+          } else if (appliedCount > 0) {
+            notify(`Loaded ${appliedCount} key(s) from Secret Store into AIO Studio.`);
+          }
+        }
+      } finally {
+        setSecretApplying(false);
+      }
+    },
+    [studioSyncState.byokProviders, byokVault.providers, activeAiModel.providerId, notify]
+  );
+
+  const lockSecretVault = useCallback(
+    (reason?: string) => {
+      secretVaultKeyRef.current = null;
+      setSecretEntries([]);
+      setSecretUnlocked(false);
+
+      if (prefs.secretStoreClearOnLock) {
+        setSyncRuntimeTokens({});
+        const currByok = byokSessionIdRef.current;
+        if (currByok) {
+          byokSessionIdRef.current = null;
+          setByokSessionId(null);
+          setByokVault((prev) => ({ ...prev, connections: [] }));
+          setActiveAiModel(SERVER_GEMINI_SELECTION);
+          void fetch('/api/byok/disconnect', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currByok}` },
+            body: JSON.stringify({}),
+          }).catch(() => {});
+        }
+        const currAce = aceSessionIdRef.current;
+        if (currAce) {
+          aceSessionIdRef.current = null;
+          setAceSessionId(null);
+          void fetch('/api/acemusic/disconnect', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${currAce}` },
+          })
+            .then(() => fetch('/api/acemusic/status'))
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+              if (!data) return;
+              setAceMusicStatus({
+                connected: Boolean(data.connected),
+                source: data.source || 'none',
+                providerId: data.providerId || 'acemusic',
+                baseUrl: data.baseUrl || 'https://api.acemusic.ai',
+                models: Array.isArray(data.models) ? data.models : [],
+                error: data.error,
+              });
+            })
+            .catch(() => {});
+        }
+      }
+      notify(reason || (prefs.secretStoreClearOnLock ? 'Secret Store locked and session keys cleared.' : 'Secret Store locked.'));
+    },
+    [prefs.secretStoreClearOnLock, notify]
+  );
+
+  // Auto-lock Secret Store after inactivity
+  useEffect(() => {
+    if (!secretUnlocked || prefs.secretStoreAutoLockMinutes <= 0) return;
+    const timeoutMs = prefs.secretStoreAutoLockMinutes * 60_000;
+    let timer = window.setTimeout(() => {
+      lockSecretVault('Secret Store auto-locked after inactivity.');
+    }, timeoutMs);
+    const resetTimer = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        lockSecretVault('Secret Store auto-locked after inactivity.');
+      }, timeoutMs);
+    };
+    window.addEventListener('pointerdown', resetTimer, { passive: true });
+    window.addEventListener('keydown', resetTimer, { passive: true });
+    window.addEventListener('focus', resetTimer, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointerdown', resetTimer);
+      window.removeEventListener('keydown', resetTimer);
+      window.removeEventListener('focus', resetTimer);
+    };
+  }, [secretUnlocked, prefs.secretStoreAutoLockMinutes, lockSecretVault]);
+
+  const handleCreateSecretVault = useCallback(
+    async (passphrase: string) => {
+      const { key, envelope, payload } = await createEncryptedVault(passphrase, []);
+      await putSecretVaultEnvelope(envelope);
+      secretVaultKeyRef.current = key;
+      setSecretVaultEnvelope(envelope);
+      setSecretEntries(payload.entries);
+      setSecretUnlocked(true);
+      notify('Created encrypted Secret Store.');
+    },
+    [notify]
+  );
+
+  const handleUnlockSecretVault = useCallback(
+    async (passphrase: string, autoApply: boolean) => {
+      if (!secretVaultEnvelope) throw new Error('No Secret Store found yet.');
+      const { key, envelope, payload } = await unlockEncryptedVault(secretVaultEnvelope, passphrase);
+      secretVaultKeyRef.current = key;
+      setSecretVaultEnvelope(envelope);
+      setSecretEntries(payload.entries);
+      setSecretUnlocked(true);
+      if (autoApply && payload.entries.length > 0) {
+        await applySecretEntriesToStudio(payload.entries, false);
+      } else {
+        notify(`Unlocked Secret Store (${payload.entries.length} key(s)).`);
+      }
+    },
+    [secretVaultEnvelope, applySecretEntriesToStudio, notify]
+  );
+
+  const handleSaveSecretEntry = useCallback(
+    async (input: UpsertSecretInput, applyNow: boolean) => {
+      const key = secretVaultKeyRef.current;
+      if (!key || !secretVaultEnvelope) {
+        throw new Error('Unlock your Secret Store first.');
+      }
+      const { entries: nextEntries, entry } = upsertSecretEntry(secretEntries, input);
+      const nextEnv = await encryptVaultPayload(
+        key,
+        secretVaultEnvelope.saltB64,
+        secretVaultEnvelope.iterations,
+        nextEntries
+      );
+      await putSecretVaultEnvelope(nextEnv);
+      setSecretVaultEnvelope(nextEnv);
+      setSecretEntries(nextEntries);
+      if (applyNow && entry.kind !== 'custom') {
+        await applySecretEntriesToStudio([entry], false);
+      } else {
+        notify(`Encrypted and saved "${entry.name}".`);
+      }
+    },
+    [secretVaultEnvelope, secretEntries, applySecretEntriesToStudio, notify]
+  );
+
+  const handleDeleteSecretEntry = useCallback(
+    async (id: string) => {
+      const key = secretVaultKeyRef.current;
+      if (!key || !secretVaultEnvelope) return;
+      const target = secretEntries.find((e) => e.id === id);
+      const nextEntries = secretEntries.filter((e) => e.id !== id);
+      const nextEnv = await encryptVaultPayload(
+        key,
+        secretVaultEnvelope.saltB64,
+        secretVaultEnvelope.iterations,
+        nextEntries
+      );
+      await putSecretVaultEnvelope(nextEnv);
+      setSecretVaultEnvelope(nextEnv);
+      setSecretEntries(nextEntries);
+      notify(target ? `Removed "${target.name}" from Secret Store.` : 'Removed key from Secret Store.');
+    },
+    [secretVaultEnvelope, secretEntries, notify]
+  );
+
+  const handleChangeSecretPassphrase = useCallback(
+    async (currentPassphrase: string, nextPassphrase: string) => {
+      if (!secretVaultEnvelope) throw new Error('No Secret Store found.');
+      const { key, envelope, payload } = await changeVaultPassphrase(
+        secretVaultEnvelope,
+        currentPassphrase,
+        nextPassphrase
+      );
+      await putSecretVaultEnvelope(envelope);
+      secretVaultKeyRef.current = key;
+      setSecretVaultEnvelope(envelope);
+      setSecretEntries(payload.entries);
+      notify('Updated Secret Store passphrase and re-encrypted all keys.');
+    },
+    [secretVaultEnvelope, notify]
+  );
+
+  const handleExportSecretBackup = useCallback(() => {
+    if (!secretVaultEnvelope) {
+      notify('Create a Secret Store before exporting a backup.');
+      return;
+    }
+    const blob = new Blob([JSON.stringify(secretVaultEnvelope, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'aio-studio-secret-vault.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    notify('Exported encrypted Secret Store backup (ciphertext only).');
+  }, [secretVaultEnvelope, notify]);
+
+  const handleImportSecretBackup = useCallback(
+    async (file: File) => {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as unknown;
+      const validated = validateEncryptedVaultEnvelope(parsed);
+      await putSecretVaultEnvelope(validated);
+      secretVaultKeyRef.current = null;
+      setSecretVaultEnvelope(validated);
+      setSecretEntries([]);
+      setSecretUnlocked(false);
+      notify(`Imported encrypted Secret Store (${validated.entryCount} key(s)). Enter its passphrase to unlock.`);
+    },
+    [notify]
+  );
+
+  const handleDeleteSecretVault = useCallback(async () => {
+    await deleteSecretVaultEnvelope();
+    secretVaultKeyRef.current = null;
+    setSecretVaultEnvelope(null);
+    setSecretEntries([]);
+    setSecretUnlocked(false);
+    notify('Deleted Secret Store from this browser. Projects and audio are untouched.');
+  }, [notify]);
+
+  const handleExportSettingsBackup = useCallback(
+    async (includeSecretStore: boolean) => {
+      const backup = await buildUserSettingsBackup({
+        preferences: prefs,
+        studioSync: studioSyncState,
+        activeAiModel,
+        secretStore: secretVaultEnvelope,
+        includeSecretStore,
+      });
+      const blob = new Blob([JSON.stringify(backup, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = getSettingsBackupFilename(backup.exportedAt);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
+      const nextMeta: LibraryMeta = {
+        ...meta,
+        lastSettingsBackupAt: backup.exportedAt,
+      };
+      setMeta(nextMeta);
+      putMeta(nextMeta).catch(() => {});
+
+      notify(
+        backup.includesSecretStore
+          ? `Exported all settings including encrypted Secret Store (${backup.data.secretStore?.entryCount ?? 0} key(s)).`
+          : 'Exported all workspace, model, and Write settings.'
+      );
+    },
+    [prefs, studioSyncState, activeAiModel, secretVaultEnvelope, meta, notify]
+  );
+
+  const handleRestoreSettingsBackup = useCallback(
+    async (backup: UserSettingsBackupEnvelope, selection: RestoreSettingsSelection) => {
+      const restoredParts: string[] = [];
+
+      if (selection.preferences) {
+        savePreferences(backup.data.preferences);
+        setPrefs(backup.data.preferences);
+        restoredParts.push('preferences');
+      }
+
+      if (selection.studioSync) {
+        saveStudioSyncState(backup.data.studioSync);
+        setStudioSyncState(backup.data.studioSync);
+        setActiveAiModel(backup.data.activeAiModel);
+        restoredParts.push('models & Write settings');
+      }
+
+      if (selection.secretStore && backup.data.secretStore) {
+        await putSecretVaultEnvelope(backup.data.secretStore);
+        // Clear any unlocked in-memory keys and reset session tokens when replacing vault
+        secretVaultKeyRef.current = null;
+        setSecretEntries([]);
+        setSecretUnlocked(false);
+        setSecretVaultEnvelope(backup.data.secretStore);
+
+        const clearSession = selection.preferences
+          ? backup.data.preferences.secretStoreClearOnLock
+          : prefs.secretStoreClearOnLock;
+        if (clearSession) {
+          setSyncRuntimeTokens({});
+          const currByok = byokSessionIdRef.current;
+          if (currByok) {
+            byokSessionIdRef.current = null;
+            setByokSessionId(null);
+            setByokVault((prev) => ({ ...prev, connections: [] }));
+            void fetch('/api/byok/disconnect', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currByok}` },
+              body: JSON.stringify({}),
+            }).catch(() => {});
+          }
+          const currAce = aceSessionIdRef.current;
+          if (currAce) {
+            aceSessionIdRef.current = null;
+            setAceSessionId(null);
+            void fetch('/api/acemusic/disconnect', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${currAce}` },
+            })
+              .then(() => fetch('/api/acemusic/status'))
+              .then((res) => (res.ok ? res.json() : null))
+              .then((data) => {
+                if (!data) return;
+                setAceMusicStatus({
+                  connected: Boolean(data.connected),
+                  source: data.source || 'none',
+                  providerId: data.providerId || 'acemusic',
+                  baseUrl: data.baseUrl || 'https://api.acemusic.ai',
+                  models: Array.isArray(data.models) ? data.models : [],
+                  error: data.error,
+                });
+              })
+              .catch(() => {});
+          }
+        }
+        restoredParts.push(`encrypted Secret Store (${backup.data.secretStore.entryCount} key(s))`);
+      }
+
+      notify(
+        selection.secretStore && backup.data.secretStore
+          ? `Restored ${restoredParts.join(', ')}. Unlock Secret Store with the backup passphrase to load keys.`
+          : `Restored ${restoredParts.join(', ')}.`
+      );
+    },
+    [prefs.secretStoreClearOnLock, notify]
+  );
 
   // Persist active project into IndexedDB ONLY (zero dual writes to legacy localStorage key)
   useEffect(() => {
@@ -971,8 +1483,18 @@ export default function App() {
       return;
     }
     try {
+      if (typeof MediaRecorder === 'undefined') {
+        notify('Microphone recording is not supported in this browser.');
+        return;
+      }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
+      const preferredTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
+      const chosenType = preferredTypes.find((t) =>
+        typeof MediaRecorder.isTypeSupported === 'function' ? MediaRecorder.isTypeSupported(t) : false
+      );
+      const recorder = chosenType
+        ? new MediaRecorder(stream, { mimeType: chosenType })
+        : new MediaRecorder(stream);
       micChunksRef.current = [];
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) micChunksRef.current.push(ev.data);
@@ -980,7 +1502,8 @@ export default function App() {
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
         try {
-          const blob = new Blob(micChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+          const blob = new Blob(micChunksRef.current, { type: recorder.mimeType || chosenType || 'audio/mp4' });
+          studioAudio.unlock();
           const ctx = studioAudio.ensureContext();
           const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
           const extracted = extractNotesFromAudioBuffer(buf, project.bpm);
@@ -1734,6 +2257,60 @@ export default function App() {
       <div className={activeView === 'studio' ? 'flex flex-1 min-h-0 overflow-hidden pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-0' : 'hidden'}>
         {/* Left / Center Canvas + Clip Editor */}
         <main className="flex flex-1 min-w-0 flex-col overflow-hidden">
+          {/* Compact Mobile / Tablet Transport Bar (<1024px) */}
+          <div className="flex lg:hidden shrink-0 items-center justify-between gap-2 border-b border-[#252C3B] bg-[#10141C] px-2.5 py-1.5">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => handleSeek(0)}
+                aria-label="Return to start"
+                className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#252C3B] bg-[#151A24] text-[#C5CCD8] active:bg-[#1E2534]"
+              >
+                <SkipBack className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleStop}
+                aria-label="Stop"
+                className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#252C3B] bg-[#151A24] text-[#C5CCD8] active:bg-[#1E2534]"
+              >
+                <Square className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handlePlayPause}
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+                className={`flex h-10 w-12 items-center justify-center rounded-lg transition-colors ${
+                  isPlaying
+                    ? 'bg-emerald-500 text-[#07110D]'
+                    : 'bg-emerald-600 text-white active:bg-emerald-500'
+                }`}
+              >
+                {isPlaying ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current ml-0.5" />}
+              </button>
+            </div>
+            <div className="flex items-center gap-2 font-mono text-[11px] text-[#D5DAE3] tabular-nums min-w-0">
+              <span className="truncate">{formatBarBeat(currentBeat, project.timeSignature[0])}</span>
+              <span className="hidden sm:inline text-[#647084]">·</span>
+              <span className="hidden sm:inline text-[#8B95A7]">{project.bpm} BPM</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setInspectorOpen((v) => !v);
+              }}
+              aria-label={inspectorOpen ? 'Close Voices and Mixer panel' : 'Open Voices and Mixer panel'}
+              className={`flex h-10 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shrink-0 ${
+                inspectorOpen
+                  ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                  : 'border-[#252C3B] bg-[#151A24] text-[#C5CCD8]'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Mixer</span>
+            </button>
+          </div>
+
           <CanvasTimeline
             project={project}
             selectedTrackId={selectedTrackId}
@@ -1962,8 +2539,8 @@ export default function App() {
           onOpenAceMusic={() => setAceMusicOpen(true)}
         />
 
-        {/* Compact Right Dock Rail */}
-        <div className="flex w-10 shrink-0 flex-col items-center gap-1 border-l border-[#252C3B] bg-[#0D1016] py-2">
+        {/* Compact Right Dock Rail (desktop >=1024px; mobile/tablet uses transport bar button) */}
+        <div className="hidden lg:flex w-10 shrink-0 flex-col items-center gap-1 border-l border-[#252C3B] bg-[#0D1016] py-2">
           {(
             [
               { id: 'voices', label: 'Voices', icon: Users },
@@ -2141,6 +2718,34 @@ export default function App() {
               setPrefs({ ...DEFAULT_STUDIO_PREFERENCES });
               notify('Reset UI preferences to defaults.');
             },
+            settingsBackup: {
+              rosterModelCount: studioSyncState.models.length,
+              customProviderCount: studioSyncState.byokProviders.length,
+              lyricSnapshotCount: studioSyncState.lyricSnapshots.length,
+              secretStoreEntryCount: secretVaultEnvelope ? secretVaultEnvelope.entryCount : null,
+              lastSettingsBackupAt: meta.lastSettingsBackupAt,
+              onExportSettingsBackup: handleExportSettingsBackup,
+              onRestoreSettingsBackup: handleRestoreSettingsBackup,
+            },
+          }}
+          secretStore={{
+            envelope: secretVaultEnvelope,
+            unlocked: secretUnlocked,
+            entries: secretEntries,
+            loading: secretVaultLoading,
+            applying: secretApplying,
+            onCreateVault: handleCreateSecretVault,
+            onUnlockVault: handleUnlockSecretVault,
+            onLockVault: () => lockSecretVault(),
+            onSaveSecret: handleSaveSecretEntry,
+            onQuickSaveSecret: (input) => handleSaveSecretEntry(input, false),
+            onDeleteSecret: handleDeleteSecretEntry,
+            onApplyAllSecrets: () => applySecretEntriesToStudio(secretEntries, false),
+            onApplySecret: (entry) => applySecretEntriesToStudio([entry], false),
+            onChangePassphrase: handleChangeSecretPassphrase,
+            onExportEncryptedBackup: handleExportSecretBackup,
+            onImportEncryptedBackup: handleImportSecretBackup,
+            onDeleteVault: handleDeleteSecretVault,
           }}
         />
       )}

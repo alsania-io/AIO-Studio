@@ -18,13 +18,17 @@ import {
 } from '../types/library';
 import { createDemoProject } from '../data/demoProject';
 
+import { EncryptedSecretVaultEnvelope, validateEncryptedVaultEnvelope } from '../types/secretStore';
+
 const DB_NAME = 'aio-studio-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_PROJECTS = 'projects';
 const STORE_AUDIO = 'audioBlobs';
 const STORE_TRASH = 'trash';
 const STORE_META = 'meta';
+const STORE_SECRETS = 'secrets';
 const META_KEY = 'library-meta-v1';
+const SECRETS_KEY = 'secret-vault-v1';
 const BUNDLE_FILENAME = 'aio-studio-library-bundle.json';
 
 export class StorageQuotaError extends Error {
@@ -64,6 +68,9 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_META)) {
         db.createObjectStore(STORE_META, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(STORE_SECRETS)) {
+        db.createObjectStore(STORE_SECRETS, { keyPath: 'key' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -112,6 +119,31 @@ export async function putMeta(next: LibraryMeta): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(STORE_META, 'readwrite');
   tx.objectStore(STORE_META).put({ key: META_KEY, value: next });
+  await wrapTx(tx);
+}
+
+export async function getSecretVaultEnvelope(): Promise<EncryptedSecretVaultEnvelope | null> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_SECRETS, 'readonly');
+  const row = (await wrapReq(tx.objectStore(STORE_SECRETS).get(SECRETS_KEY))) as
+    | { key: string; value: unknown }
+    | undefined;
+  if (!row?.value) return null;
+  return validateEncryptedVaultEnvelope(row.value);
+}
+
+export async function putSecretVaultEnvelope(envelope: EncryptedSecretVaultEnvelope): Promise<void> {
+  const validated = validateEncryptedVaultEnvelope(envelope);
+  const db = await openDb();
+  const tx = db.transaction(STORE_SECRETS, 'readwrite');
+  tx.objectStore(STORE_SECRETS).put({ key: SECRETS_KEY, value: validated });
+  await wrapTx(tx);
+}
+
+export async function deleteSecretVaultEnvelope(): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_SECRETS, 'readwrite');
+  tx.objectStore(STORE_SECRETS).delete(SECRETS_KEY);
   await wrapTx(tx);
 }
 

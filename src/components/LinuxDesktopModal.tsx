@@ -67,7 +67,7 @@ StartupWMClass=aio-studio
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-xl border border-[#2C3546] bg-[#121620] shadow-2xl overflow-hidden">
+      <div className="flex max-h-[88dvh] w-full max-w-2xl flex-col rounded-xl border border-[#2C3546] bg-[#121620] shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between border-b border-[#252C3B] px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Monitor className="h-4 w-4 text-emerald-400" />

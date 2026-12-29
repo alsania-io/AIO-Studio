@@ -32,6 +32,26 @@ import {
   wrapProjectEnvelope,
 } from '../src/types/library.ts';
 import { createSongProject } from '../src/utils/projectFactory.ts';
+import {
+  MIN_PBKDF2_ITERATIONS,
+  changeVaultPassphrase,
+  createEncryptedVault,
+  encryptVaultPayload,
+  maskSecretValue,
+  toSecretMetaList,
+  unlockEncryptedVault,
+  upsertSecretEntry,
+  validateEncryptedVaultEnvelope,
+} from '../src/types/secretStore.ts';
+import {
+  buildUserSettingsBackup,
+  computeSettingsBackupChecksum,
+  getSettingsBackupFilename,
+  parseAndVerifySettingsBackup,
+} from '../src/types/settingsBackup.ts';
+import { DEFAULT_STUDIO_PREFERENCES } from '../src/types/library.ts';
+import { DEFAULT_STUDIO_SYNC_STATE } from '../src/types/studioSync.ts';
+import { SERVER_GEMINI_SELECTION } from '../src/types/byok.ts';
 
 test('MIDI pitch and frequency conversion round-trips accurately', () => {
   assert.equal(Math.round(midiToFrequency(69)), 440);
@@ -773,5 +793,233 @@ test('createSongProject runs deterministically with no model configured', async 
   });
   assert.equal(inst.targetView, 'studio');
   assert.ok(inst.project.tracks.every((tr) => tr.kind !== 'vocal'));
+});
+
+test('Secret Store encrypts with AES-256-GCM, uses non-extractable keys, and round-trips cleanly', async () => {
+  const { entries } = upsertSecretEntry([], {
+    name: 'OpenAI Prod',
+    kind: 'byok-official',
+    providerId: 'openai',
+    value: 'sk-test-1234567890abcdef',
+  });
+  const created = await createEncryptedVault('correct horse battery staple', entries, {
+    iterations: MIN_PBKDF2_ITERATIONS,
+  });
+
+  // Key must be non-extractable and ciphertext must never contain raw secret
+  assert.equal(created.key.extractable, false);
+  assert.equal(created.envelope.cipher, 'AES-256-GCM');
+  assert.equal(created.envelope.kdf, 'PBKDF2-SHA256');
+  assert.ok(!JSON.stringify(created.envelope).includes('sk-test-1234567890abcdef'));
+
+  const unlocked = await unlockEncryptedVault(created.envelope, 'correct horse battery staple');
+  assert.equal(unlocked.payload.entries.length, 1);
+  assert.equal(unlocked.payload.entries[0].value, 'sk-test-1234567890abcdef');
+  assert.equal(unlocked.payload.entries[0].providerId, 'openai');
+});
+
+test('Secret Store rejects wrong passphrase and tampered ciphertext', async () => {
+  const { entries } = upsertSecretEntry([], {
+    name: 'Gemini Key',
+    kind: 'byok-official',
+    providerId: 'gemini',
+    value: 'AIzaSyFakeSecretValueForTesting123',
+  });
+  const created = await createEncryptedVault('strong-passphrase-1', entries, {
+    iterations: MIN_PBKDF2_ITERATIONS,
+  });
+
+  await assert.rejects(
+    () => unlockEncryptedVault(created.envelope, 'wrong-passphrase-1'),
+    /Incorrect passphrase/
+  );
+
+  // Flip a byte inside ciphertextB64 to verify AES-GCM integrity check
+  const ctBuf = Buffer.from(created.envelope.ciphertextB64, 'base64');
+  ctBuf[0] ^= 0xff;
+  const tampered = { ...created.envelope, ciphertextB64: ctBuf.toString('base64') };
+  await assert.rejects(
+    () => unlockEncryptedVault(tampered, 'strong-passphrase-1'),
+    /Incorrect passphrase|corrupted/
+  );
+});
+
+test('Secret Store generates a fresh random IV on every write', async () => {
+  const { entries } = upsertSecretEntry([], {
+    name: 'ACE Music',
+    kind: 'acemusic',
+    value: 'ace-token-99999999',
+  });
+  const created = await createEncryptedVault('fresh-iv-passphrase', entries, {
+    iterations: MIN_PBKDF2_ITERATIONS,
+  });
+  const second = await encryptVaultPayload(
+    created.key,
+    created.envelope.saltB64,
+    created.envelope.iterations,
+    entries
+  );
+  assert.notEqual(created.envelope.ivB64, second.ivB64);
+  assert.notEqual(created.envelope.ciphertextB64, second.ciphertextB64);
+});
+
+test('Secret Store passphrase change re-encrypts entries and invalidates old passphrase', async () => {
+  const { entries } = upsertSecretEntry([], {
+    name: 'Anthropic Key',
+    kind: 'byok-official',
+    providerId: 'anthropic',
+    value: 'sk-ant-test-value-abcdef',
+  });
+  const created = await createEncryptedVault('old-passphrase-123', entries, {
+    iterations: MIN_PBKDF2_ITERATIONS,
+  });
+  const rotated = await changeVaultPassphrase(
+    created.envelope,
+    'old-passphrase-123',
+    'new-passphrase-456',
+    { iterations: MIN_PBKDF2_ITERATIONS }
+  );
+
+  assert.notEqual(rotated.envelope.saltB64, created.envelope.saltB64);
+  await assert.rejects(() => unlockEncryptedVault(rotated.envelope, 'old-passphrase-123'));
+  const reopened = await unlockEncryptedVault(rotated.envelope, 'new-passphrase-456');
+  assert.equal(reopened.payload.entries[0].value, 'sk-ant-test-value-abcdef');
+});
+
+test('validateEncryptedVaultEnvelope blocks weak KDF iterations and invalid formats', () => {
+  assert.throws(() => validateEncryptedVaultEnvelope({ format: 'other' }), /not a valid/);
+  assert.throws(
+    () =>
+      validateEncryptedVaultEnvelope({
+        format: 'aio-studio-secret-vault',
+        version: 1,
+        kdf: 'PBKDF2-SHA256',
+        cipher: 'AES-256-GCM',
+        iterations: 1000, // downgrade attempt
+        saltB64: Buffer.alloc(16, 1).toString('base64'),
+        ivB64: Buffer.alloc(12, 2).toString('base64'),
+        ciphertextB64: Buffer.alloc(32, 3).toString('base64'),
+        entryCount: 1,
+        updatedAt: '2026-12-28T00:00:00.000Z',
+      }),
+    /safe bounds/
+  );
+});
+
+test('upsertSecretEntry deduplicates connectable keys and toSecretMetaList hides raw values', () => {
+  const first = upsertSecretEntry([], {
+    name: 'OpenAI Old',
+    kind: 'byok-official',
+    providerId: 'openai',
+    value: 'sk-old-111122223333',
+  });
+  const updated = upsertSecretEntry(first.entries, {
+    name: 'OpenAI New',
+    kind: 'byok-official',
+    providerId: 'openai',
+    value: 'sk-new-999988887777',
+  });
+  assert.equal(updated.entries.length, 1);
+  assert.equal(updated.entries[0].name, 'OpenAI New');
+
+  assert.equal(maskSecretValue('sk-new-999988887777'), 'sk-••••7777');
+  assert.equal(maskSecretValue('short'), '••••••••');
+
+  const metaList = toSecretMetaList(updated.entries);
+  assert.equal('value' in metaList[0], false);
+  assert.ok(!JSON.stringify(metaList).includes('999988887777'));
+});
+
+test('User Settings Backup round-trips preferences, models, and encrypted Secret Store with SHA-256 check', async () => {
+  const { entries } = upsertSecretEntry([], {
+    name: 'OpenAI Studio Key',
+    kind: 'byok-official',
+    providerId: 'openai',
+    value: 'sk-backup-secret-1234567890',
+  });
+  const vault = await createEncryptedVault('backup-passphrase-99', entries, {
+    iterations: MIN_PBKDF2_ITERATIONS,
+  });
+
+  const backup = await buildUserSettingsBackup({
+    preferences: {
+      ...DEFAULT_STUDIO_PREFERENCES,
+      startupView: 'projects',
+      libraryViewMode: 'grid',
+      defaultNewBpm: 128,
+      secretStoreAutoLockMinutes: 30,
+    },
+    studioSync: {
+      ...DEFAULT_STUDIO_SYNC_STATE,
+      moodTheme: 'acoustic folk sunset',
+      language: 'English',
+      apiKey: 'should-be-stripped',
+    } as typeof DEFAULT_STUDIO_SYNC_STATE & { apiKey: string },
+    activeAiModel: SERVER_GEMINI_SELECTION,
+    secretStore: vault.envelope,
+    includeSecretStore: true,
+    exportedAt: '2026-12-28T18:30:00.000Z',
+  });
+
+  const serialized = JSON.stringify(backup);
+  assert.equal(backup.includesSecretStore, true);
+  assert.ok(!serialized.includes('sk-backup-secret-1234567890'));
+  assert.ok(!serialized.includes('should-be-stripped'));
+  assert.equal(getSettingsBackupFilename(backup.exportedAt), 'aio-studio-settings-backup-2026-12-28.json');
+
+  const verified = await parseAndVerifySettingsBackup(serialized);
+  assert.equal(verified.data.preferences.startupView, 'projects');
+  assert.equal(verified.data.preferences.defaultNewBpm, 128);
+  assert.equal(verified.data.preferences.secretStoreAutoLockMinutes, 30);
+  assert.equal(verified.data.studioSync.moodTheme, 'acoustic folk sunset');
+  assert.ok(verified.data.secretStore !== null);
+
+  const unlocked = await unlockEncryptedVault(verified.data.secretStore!, 'backup-passphrase-99');
+  assert.equal(unlocked.payload.entries[0].value, 'sk-backup-secret-1234567890');
+});
+
+test('User Settings Backup rejects tampered data and weak Secret Store KDF parameters', async () => {
+  const backup = await buildUserSettingsBackup({
+    preferences: DEFAULT_STUDIO_PREFERENCES,
+    studioSync: DEFAULT_STUDIO_SYNC_STATE,
+    activeAiModel: SERVER_GEMINI_SELECTION,
+    secretStore: null,
+  });
+  assert.equal(backup.includesSecretStore, false);
+
+  // Tamper a preference without recomputing checksum
+  const tampered = structuredClone(backup);
+  tampered.data.preferences.defaultNewBpm = 199;
+  await assert.rejects(
+    () => parseAndVerifySettingsBackup(JSON.stringify(tampered)),
+    /integrity check failed/
+  );
+
+  // Craft a backup with valid checksum but weak PBKDF2 iteration count inside secretStore
+  const weakData = {
+    ...backup.data,
+    secretStore: {
+      format: 'aio-studio-secret-vault' as const,
+      version: 1 as const,
+      kdf: 'PBKDF2-SHA256' as const,
+      cipher: 'AES-256-GCM' as const,
+      iterations: 500,
+      saltB64: Buffer.alloc(16, 1).toString('base64'),
+      ivB64: Buffer.alloc(12, 2).toString('base64'),
+      ciphertextB64: Buffer.alloc(32, 3).toString('base64'),
+      entryCount: 1,
+      updatedAt: '2026-12-28T00:00:00.000Z',
+    },
+  };
+  const weakEnvelope = {
+    ...backup,
+    includesSecretStore: true,
+    data: weakData,
+    checksumSha256: await computeSettingsBackupChecksum(weakData),
+  };
+  await assert.rejects(
+    () => parseAndVerifySettingsBackup(JSON.stringify(weakEnvelope)),
+    /safe bounds/
+  );
 });
 

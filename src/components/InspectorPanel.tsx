@@ -71,39 +71,51 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const vocalCandidates = VOICE_PROFILES.filter((v) => v.category === 'Vocal' || v.category === 'Choir');
 
   return (
-    <aside className="flex w-[320px] shrink-0 flex-col border-l border-[#252C3B] bg-[#10141C] overflow-hidden">
-      {/* Inspector Tab Header */}
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-[#252C3B] bg-[#121620] px-2">
-        <div className="flex items-center gap-0.5">
-          {(
-            [
-              { id: 'voices', label: 'Voices', icon: Users },
-              { id: 'fx', label: 'FX Rack', icon: Sparkles },
-              { id: 'mixer', label: 'Mixer', icon: SlidersHorizontal },
-            ] as const
-          ).map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              onClick={() => onTabChange(id)}
-              className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                activeTab === id
-                  ? 'bg-[#20293A] text-emerald-300'
-                  : 'text-[#8B95A7] hover:text-[#E6E9EF]'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {label}
-            </button>
-          ))}
+    <>
+      <div
+        className="fixed inset-0 z-40 bg-black/60 lg:hidden"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <aside
+        role="region"
+        aria-label="Studio Inspector"
+        className="fixed inset-y-0 right-0 z-50 flex w-[min(340px,92vw)] shrink-0 flex-col border-l border-[#252C3B] bg-[#10141C] overflow-hidden shadow-2xl pt-[env(safe-area-inset-top)] pb-[calc(0.5rem+env(safe-area-inset-bottom))] pr-[env(safe-area-inset-right)] lg:static lg:z-auto lg:w-[320px] lg:shadow-none lg:pt-0 lg:pb-0 lg:pr-0"
+      >
+        {/* Inspector Tab Header */}
+        <div className="flex min-h-[48px] lg:h-10 shrink-0 items-center justify-between border-b border-[#252C3B] bg-[#121620] px-2">
+          <div className="flex items-center gap-0.5">
+            {(
+              [
+                { id: 'voices', label: 'Voices', icon: Users },
+                { id: 'fx', label: 'FX Rack', icon: Sparkles },
+                { id: 'mixer', label: 'Mixer', icon: SlidersHorizontal },
+              ] as const
+            ).map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onTabChange(id)}
+                className={`flex min-h-[38px] lg:min-h-0 items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                  activeTab === id
+                    ? 'bg-[#20293A] text-emerald-300'
+                    : 'text-[#8B95A7] hover:text-[#E6E9EF]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close inspector"
+            className="flex h-11 w-11 lg:h-7 lg:w-7 items-center justify-center rounded-md text-[#8B95A7] hover:bg-[#1E2431] hover:text-white"
+          >
+            <X className="h-4 w-4 lg:h-3.5 lg:w-3.5" />
+          </button>
         </div>
-        <button
-          onClick={onClose}
-          aria-label="Close inspector"
-          className="rounded p-1 text-[#8B95A7] hover:bg-[#1E2431] hover:text-white"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto p-3">
@@ -587,6 +599,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </div>
         )}
       </div>
-    </aside>
+      </aside>
+    </>
   );
 };

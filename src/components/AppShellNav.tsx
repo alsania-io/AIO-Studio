@@ -237,7 +237,7 @@ export const AppShellNav: React.FC<AppShellNavProps> = ({
             className="fixed inset-0 bg-black/60"
             onClick={() => onSetTabletDrawerOpen(false)}
           />
-          <div className="relative z-10 flex w-[236px] flex-col border-r border-[#252C3B] bg-[#0D1016] shadow-2xl">
+          <div className="relative z-10 flex w-[236px] flex-col border-r border-[#252C3B] bg-[#0D1016] shadow-2xl pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pb-[env(safe-area-inset-bottom)]">
             <div className="flex h-[52px] items-center justify-between border-b border-[#252C3B] px-3">
               <span className="font-display text-sm font-semibold text-[#E6E9EF]">AIO Studio</span>
               <button
@@ -279,7 +279,7 @@ export const AppShellNav: React.FC<AppShellNavProps> = ({
       <nav
         aria-label="Mobile navigation"
         data-testid="mobile-bottom-bar"
-        className="fixed inset-x-0 bottom-0 z-40 flex md:hidden border-t border-[#252C3B] bg-[#0D1016]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+        className="fixed inset-x-0 bottom-0 z-40 flex md:hidden border-t border-[#252C3B] bg-[#0D1016]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
       >
         {PRIMARY_ITEMS.map((item) => {
           const Icon = item.icon;

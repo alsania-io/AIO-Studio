@@ -114,7 +114,7 @@ export const AceMusicPage: React.FC<AceMusicPageProps> = ({
   };
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col bg-[#0B0D11] text-[#E6E9EF] overflow-hidden">
+    <div className="flex flex-1 min-h-0 flex-col bg-[#0B0D11] text-[#E6E9EF] overflow-hidden pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-0">
       {/* Integrated Browser-Style Window Toolbar */}
       <div className="flex flex-wrap items-center gap-2 border-b border-[#252C3B] bg-[#121620] px-3 py-2 shrink-0">
         <button

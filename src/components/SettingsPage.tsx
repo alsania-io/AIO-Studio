@@ -9,6 +9,7 @@ import {
   EyeOff,
   KeyRound,
   Loader2,
+  Lock,
   Plus,
   RefreshCw,
   Search,
@@ -45,6 +46,8 @@ import {
 } from '../types/studioSync';
 import { generateId } from '../utils/music';
 import { SettingsExtraPanels, SettingsExtraPanelsProps } from './SettingsExtraPanels';
+import { SecretStorePanel, SecretStorePanelProps } from './SecretStorePanel';
+import { UpsertSecretInput } from '../types/secretStore';
 
 interface SettingsPageProps {
   syncState: StudioSyncState;
@@ -67,7 +70,10 @@ interface SettingsPageProps {
   onBackToStudio: () => void;
   onNotify: (msg: string) => void;
   extraPanels: Omit<SettingsExtraPanelsProps, 'category' | 'searchQuery' | 'projectBpm' | 'projectKey' | 'aceMusicConnected' | 'aceMusicModelCount' | 'onOpenAceMusic' | 'onOpenLinuxModal'>;
-  initialCategory?: 'models' | 'workspace' | 'audio' | 'accounts' | 'data';
+  secretStore: Omit<SecretStorePanelProps, 'providers' | 'customProviders' | 'prefs' | 'onUpdatePrefs' | 'onNotify'> & {
+    onQuickSaveSecret: (input: UpsertSecretInput) => Promise<void>;
+  };
+  initialCategory?: 'models' | 'secrets' | 'workspace' | 'audio' | 'accounts' | 'data';
 }
 
 const LOCAL_PROTOCOL_DEFAULTS: Record<Exclude<SyncProtocol, 'byok-proxy'>, string> = {
@@ -113,10 +119,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onBackToStudio,
   onNotify,
   extraPanels,
+  secretStore,
   initialCategory = 'models',
 }) => {
-  const [section, setSection] = useState<'models' | 'workspace' | 'audio' | 'accounts' | 'data'>(initialCategory);
+  const [section, setSection] = useState<'models' | 'secrets' | 'workspace' | 'audio' | 'accounts' | 'data'>(initialCategory);
   const [settingsSearch, setSettingsSearch] = useState('');
+  const [saveCustomKeyToStore, setSaveCustomKeyToStore] = useState(true);
+  const [saveVaultKeyToStore, setSaveVaultKeyToStore] = useState(true);
 
   // --- Local setup state ---
   const [localProtocol, setLocalProtocol] = useState<Exclude<SyncProtocol, 'byok-proxy'>>('ollama');
@@ -377,6 +386,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
       onSetRuntimeToken(providerTokenKey(id), key);
       onUpdateSyncState({ byokProviders: [...syncState.byokProviders, provider] });
+      if (secretStore.unlocked && saveCustomKeyToStore) {
+        try {
+          await secretStore.onQuickSaveSecret({
+            name: `${provider.label} Key`,
+            kind: 'custom-provider',
+            customProviderId: id,
+            baseUrl: cleanUrl,
+            value: key,
+          });
+        } catch {
+          onNotify(`Connected ${provider.label}, but could not save to Secret Store.`);
+        }
+      }
       setProviderSelectedModel((prev) => ({ ...prev, [`custom:${id}`]: models[0].id }));
       setProviderSelectedCaps((prev) => ({
         ...prev,
@@ -384,7 +406,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       }));
       setByokBaseUrl('');
       setByokLabelInput('');
-      onNotify(`Loaded ${models.length} model(s) from ${provider.label}.`);
+      onNotify(
+        secretStore.unlocked && saveCustomKeyToStore
+          ? `Loaded ${models.length} model(s) from ${provider.label} and encrypted key in Secret Store.`
+          : `Loaded ${models.length} model(s) from ${provider.label}.`
+      );
     } catch (err: unknown) {
       setByokApiKey('');
       setByokError(
@@ -575,6 +601,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       };
 
       onSessionUpdate(nextSessionId, nextVault);
+      if (secretStore.unlocked && saveVaultKeyToStore) {
+        const pLabel = (Array.isArray(data.providers) ? data.providers : byokVault.providers).find(
+          (p: { id: string; name: string }) => p.id === vaultProviderId
+        )?.name;
+        try {
+          await secretStore.onQuickSaveSecret({
+            name: `${pLabel || vaultProviderId} Key`,
+            kind: 'byok-official',
+            providerId: vaultProviderId,
+            value: trimmed,
+          });
+        } catch {
+          onNotify(`Connected ${pLabel || vaultProviderId}, but could not save to Secret Store.`);
+        }
+      }
       setVaultKeyInput('');
       setShowVaultKey(false);
       setExpandedVaultProvider(vaultProviderId);
@@ -589,7 +630,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         });
       }
 
-      onNotify(`Connected ${pMeta?.name || vaultProviderId} (${conn?.modelCount ?? 0} model(s) loaded).`);
+      onNotify(
+        secretStore.unlocked && saveVaultKeyToStore
+          ? `Connected ${pMeta?.name || vaultProviderId} (${conn?.modelCount ?? 0} model(s)) and encrypted key in Secret Store.`
+          : `Connected ${pMeta?.name || vaultProviderId} (${conn?.modelCount ?? 0} model(s) loaded).`
+      );
     } catch {
       setVaultError('Network error reaching server API route.');
     } finally {
@@ -849,12 +894,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
   const activeVaultValue = `${activeAiModel.providerId}::${activeAiModel.modelId}`;
 
-  const CATEGORIES: Array<{ id: 'models' | 'workspace' | 'audio' | 'accounts' | 'data'; label: string; keywords: string }> = [
+  const CATEGORIES: Array<{ id: 'models' | 'secrets' | 'workspace' | 'audio' | 'accounts' | 'data'; label: string; keywords: string }> = [
     { id: 'models', label: 'Models & Providers', keywords: 'models providers ollama byok api key vault gemini lm studio vllm ace-step' },
+    { id: 'secrets', label: 'Secret Store', keywords: 'secret store vault api key passphrase encrypt decrypt backup lock credentials' },
     { id: 'workspace', label: 'Workspace & Projects', keywords: 'workspace projects startup home list grid sort sidebar reduced motion animation' },
     { id: 'audio', label: 'Audio & Hardware', keywords: 'audio hardware bpm key midi linux pipewire alsa desktop stem' },
     { id: 'accounts', label: 'Connected Accounts', keywords: 'accounts ace music cloud token' },
-    { id: 'data', label: 'Data & Backups', keywords: 'data backups storage indexeddb persist quota migration legacy export bundle folder sync drive cloud trash' },
+    { id: 'data', label: 'Data & Backups', keywords: 'data backups restore settings preferences secret store storage indexeddb persist quota migration legacy export import bundle folder sync drive cloud trash' },
   ];
 
   const q = settingsSearch.trim().toLowerCase();
@@ -963,12 +1009,27 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         ) : effectiveSection === 'models' ? (
           <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-7 space-y-9">
-            {/* Security Boundary Notice */}
-            <div className="flex items-start gap-2.5 rounded-lg border border-emerald-500/25 bg-emerald-500/8 px-4 py-3 text-xs text-[#C5D6CF]">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-              <p>
-                API keys are never saved to browser storage. Custom Base URL keys stay strictly in temporary browser memory, and official vault keys stay strictly in server memory for your current session.
-              </p>
+            {/* Security Boundary Notice + Secret Store Quick Action */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-500/25 bg-emerald-500/8 px-4 py-3 text-xs text-[#C5D6CF]">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                <p>
+                  Keys are never stored in plain browser storage. Keep them encrypted across reloads inside your{' '}
+                  <strong className="text-emerald-200">Secret Store</strong> (AES-256-GCM), or leave them in temporary session memory.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSection('secrets')}
+                className="min-h-[36px] inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-3 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap shrink-0"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                {secretStore.unlocked
+                  ? `Secret Store (${secretStore.entries.length} saved)`
+                  : secretStore.envelope
+                    ? `Unlock Secret Store (${secretStore.envelope.entryCount})`
+                    : 'Set Up Secret Store'}
+              </button>
             </div>
 
             {/* Row 1: Local Setup & BYOK Custom Base URL Providers */}
@@ -1192,6 +1253,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       />
                     </label>
                   </div>
+
+                  {secretStore.unlocked && (
+                    <label className="flex items-center gap-2 text-xs text-[#C5CCD8] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={saveCustomKeyToStore}
+                        onChange={(e) => setSaveCustomKeyToStore(e.target.checked)}
+                        className="h-4 w-4 accent-emerald-500"
+                      />
+                      Save encrypted to Secret Store
+                    </label>
+                  )}
 
                   {byokError && <p className="text-xs text-rose-300 leading-relaxed">{byokError}</p>}
 
@@ -1634,6 +1707,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </button>
               </form>
 
+              {secretStore.unlocked && (
+                <label className="flex items-center gap-2 text-xs text-[#C5CCD8] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={saveVaultKeyToStore}
+                    onChange={(e) => setSaveVaultKeyToStore(e.target.checked)}
+                    className="h-4 w-4 accent-emerald-500"
+                  />
+                  Save encrypted to Secret Store so AIO Studio can reload this key after unlocking
+                </label>
+              )}
+
               {vaultError && <p className="text-xs text-rose-300">{vaultError}</p>}
 
               <div className="divide-y divide-[#222938] border-t border-[#222938]">
@@ -1763,6 +1848,44 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 })}
               </div>
             </section>
+          </div>
+        ) : effectiveSection === 'secrets' ? (
+          <div className="mx-auto w-full max-w-4xl px-4 sm:px-6 py-7 space-y-5">
+            <SecretStorePanel
+              envelope={secretStore.envelope}
+              unlocked={secretStore.unlocked}
+              entries={secretStore.entries}
+              loading={secretStore.loading}
+              applying={secretStore.applying}
+              providers={byokVault.providers}
+              customProviders={syncState.byokProviders}
+              prefs={extraPanels.prefs}
+              onUpdatePrefs={extraPanels.onUpdatePrefs}
+              onCreateVault={secretStore.onCreateVault}
+              onUnlockVault={secretStore.onUnlockVault}
+              onLockVault={secretStore.onLockVault}
+              onSaveSecret={secretStore.onSaveSecret}
+              onDeleteSecret={secretStore.onDeleteSecret}
+              onApplyAllSecrets={secretStore.onApplyAllSecrets}
+              onApplySecret={secretStore.onApplySecret}
+              onChangePassphrase={secretStore.onChangePassphrase}
+              onExportEncryptedBackup={secretStore.onExportEncryptedBackup}
+              onImportEncryptedBackup={secretStore.onImportEncryptedBackup}
+              onDeleteVault={secretStore.onDeleteVault}
+              onNotify={onNotify}
+            />
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#252C3B] bg-[#121620] px-5 py-4 text-xs">
+              <p className="text-[#9AA6BA]">
+                Want to back up <strong className="text-[#E6E9EF]">all user settings together</strong> (workspace, models, Write drafts, and your encrypted Secret Store)?
+              </p>
+              <button
+                type="button"
+                onClick={() => setSection('data')}
+                className="min-h-[38px] rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3.5 font-medium text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap"
+              >
+                Open Settings Backup
+              </button>
+            </div>
           </div>
         ) : (
           <div className="mx-auto w-full max-w-4xl px-4 sm:px-6 py-7">

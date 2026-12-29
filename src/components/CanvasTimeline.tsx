@@ -43,7 +43,8 @@ interface CanvasTimelineProps {
   onReimportAudioClip?: (trackId: string, clipId: string, audioId: string) => void;
 }
 
-const TRACK_HEADER_WIDTH = 248;
+// Responsive header width: 138px on phones, 208px on small tablets, 248px on desktop
+const TRACK_HEADER_CLASS = 'w-[138px] sm:w-[208px] lg:w-[248px]';
 
 export const CanvasTimeline: React.FC<CanvasTimelineProps> = ({
   project,
@@ -90,7 +91,7 @@ export const CanvasTimeline: React.FC<CanvasTimelineProps> = ({
   const totalBeats = project.totalBars * beatsPerBar;
   const timelineWidth = Math.max(960, totalBeats * pixelsPerBeat);
 
-  const handleRulerMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleRulerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const beat = Math.max(0, Math.min(totalBeats, Math.round((x / pixelsPerBeat) * 4) / 4));
@@ -98,12 +99,20 @@ export const CanvasTimeline: React.FC<CanvasTimelineProps> = ({
   };
 
   const beginClipDrag = (
-    e: React.MouseEvent,
+    e: React.PointerEvent,
     type: 'move' | 'resize',
     trackId: string,
     clip: StudioClip
   ) => {
     e.stopPropagation();
+    const targetEl = e.currentTarget as HTMLElement;
+    if (targetEl.setPointerCapture) {
+      try {
+        targetEl.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if unsupported
+      }
+    }
     onSelectClip(trackId, clip.id);
     dragRef.current = {
       type,
@@ -114,7 +123,7 @@ export const CanvasTimeline: React.FC<CanvasTimelineProps> = ({
       origDur: clip.durationBeats,
     };
 
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
       if (!dragRef.current) return;
       const dxBeats = (ev.clientX - dragRef.current.startX) / pixelsPerBeat;
       const snappedDelta = Math.round(dxBeats * 2) / 2;
@@ -129,11 +138,13 @@ export const CanvasTimeline: React.FC<CanvasTimelineProps> = ({
 
     const onUp = () => {
       dragRef.current = null;
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const renderClipPreview = (clip: StudioClip) => {
@@ -188,8 +199,7 @@ export const CanvasTimeline: React.FC<CanvasTimelineProps> = ({
       <div className="flex flex-1 overflow-auto relative">
         {/* Sticky Left Track Header Column */}
         <div
-          className="sticky left-0 z-20 flex flex-col shrink-0 border-r border-[#252C3B] bg-[#10141C]"
-          style={{ width: TRACK_HEADER_WIDTH }}
+          className={`sticky left-0 z-20 flex flex-col shrink-0 border-r border-[#252C3B] bg-[#10141C] ${TRACK_HEADER_CLASS}`}
         >
           {/* Ruler Header Corner + Add Track */}
           <div className="sticky top-0 z-30 flex h-8 items-center justify-between border-b border-[#252C3B] bg-[#121620] px-3">
@@ -475,8 +485,8 @@ export const CanvasTimeline: React.FC<CanvasTimelineProps> = ({
         <div className="relative flex-1 min-w-0" style={{ width: timelineWidth }}>
           {/* Bar Ruler */}
           <div
-            onMouseDown={handleRulerMouseDown}
-            className="sticky top-0 z-10 h-8 border-b border-[#252C3B] bg-[#121620] cursor-pointer select-none"
+            onPointerDown={handleRulerPointerDown}
+            className="sticky top-0 z-10 h-8 border-b border-[#252C3B] bg-[#121620] cursor-pointer select-none touch-none"
             style={{ width: timelineWidth }}
           >
             {/* Loop Region Highlight */}
@@ -583,8 +593,8 @@ export const CanvasTimeline: React.FC<CanvasTimelineProps> = ({
                   return (
                     <div
                       key={clip.id}
-                      onMouseDown={(e) => beginClipDrag(e, 'move', track.id, clip)}
-                      className={`group absolute top-1 bottom-1 flex flex-col overflow-hidden rounded-md border transition-colors cursor-grab active:cursor-grabbing ${
+                      onPointerDown={(e) => beginClipDrag(e, 'move', track.id, clip)}
+                      className={`group absolute top-1 bottom-1 flex flex-col overflow-hidden rounded-md border transition-colors cursor-grab active:cursor-grabbing touch-none ${
                         active ? 'ring-1 ring-white/50' : ''
                       } ${isMissingAudio ? 'border-amber-400/80 bg-amber-500/15' : ''}`}
                       style={
@@ -607,13 +617,17 @@ export const CanvasTimeline: React.FC<CanvasTimelineProps> = ({
                       >
                         <span className="truncate">{clip.name}</span>
                         <button
-                          onMouseDown={(e) => e.stopPropagation()}
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
                             onDeleteClip(track.id, clip.id);
                           }}
                           title="Delete clip"
-                          className="hidden group-hover:flex items-center justify-center rounded px-0.5 text-white/80 hover:bg-black/30 hover:text-white"
+                          aria-label={`Delete clip ${clip.name}`}
+                          className={`${
+                            active ? 'flex' : 'hidden group-hover:flex'
+                          } items-center justify-center rounded px-1 text-white/85 hover:bg-black/30 hover:text-white`}
                         >
                           ×
                         </button>
@@ -626,7 +640,7 @@ export const CanvasTimeline: React.FC<CanvasTimelineProps> = ({
                           {onReimportAudioClip && clip.audioId && (
                             <button
                               type="button"
-                              onMouseDown={(e) => e.stopPropagation()}
+                              onPointerDown={(e) => e.stopPropagation()}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onReimportAudioClip(track.id, clip.id, clip.audioId!);
@@ -641,10 +655,10 @@ export const CanvasTimeline: React.FC<CanvasTimelineProps> = ({
                         <div className="flex-1 px-0.5 py-0.5 min-h-0">{renderClipPreview(clip)}</div>
                       )}
 
-                      {/* Right Resize Handle */}
+                      {/* Right Resize Handle (wider on touch devices) */}
                       <div
-                        onMouseDown={(e) => beginClipDrag(e, 'resize', track.id, clip)}
-                        className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/25"
+                        onPointerDown={(e) => beginClipDrag(e, 'resize', track.id, clip)}
+                        className="absolute right-0 top-0 bottom-0 w-4 sm:w-2.5 cursor-ew-resize hover:bg-white/25 active:bg-white/35 touch-none"
                       />
                     </div>
                   );

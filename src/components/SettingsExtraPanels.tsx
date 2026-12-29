@@ -23,6 +23,8 @@ import {
 } from '../types/library';
 import { StorageHealthInfo } from '../storage/indexedDb';
 import { KEY_SIGNATURES } from '../utils/music';
+import { SettingsBackupCard, SettingsBackupCardProps } from './SettingsBackupCard';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export interface SettingsExtraPanelsProps {
   category: 'workspace' | 'audio' | 'accounts' | 'data';
@@ -52,6 +54,7 @@ export interface SettingsExtraPanelsProps {
   onOpenAceMusic: () => void;
   onOpenLinuxModal: () => void;
   onResetPrefs: () => void;
+  settingsBackup: SettingsBackupCardProps;
 }
 
 function matchesSearch(query: string, keywords: string): boolean {
@@ -88,6 +91,7 @@ export const SettingsExtraPanels: React.FC<SettingsExtraPanelsProps> = ({
   onOpenAceMusic,
   onOpenLinuxModal,
   onResetPrefs,
+  settingsBackup,
 }) => {
   const bundleInputRef = useRef<HTMLInputElement>(null);
   const legacyDeleteUnlocked = canDeleteLegacyKey(meta);
@@ -99,7 +103,8 @@ export const SettingsExtraPanels: React.FC<SettingsExtraPanelsProps> = ({
     const showSort = matchesSearch(searchQuery, 'sort order last edited opened name bpm');
     const showSidebar = matchesSearch(searchQuery, 'sidebar collapse expand rail navigation');
     const showMotion = matchesSearch(searchQuery, 'reduced motion animation accessibility');
-    const anyMatch = showStartup || showViewMode || showSort || showSidebar || showMotion;
+    const showInstall = matchesSearch(searchQuery, 'install app pwa mobile android ios home screen offline');
+    const anyMatch = showStartup || showViewMode || showSort || showSidebar || showMotion || showInstall;
 
     if (!anyMatch) return null;
 
@@ -206,6 +211,18 @@ export const SettingsExtraPanels: React.FC<SettingsExtraPanelsProps> = ({
               onChange={(e) => onUpdatePrefs({ reducedMotion: e.target.checked })}
               className="h-5 w-5 accent-emerald-500 shrink-0"
             />
+          </div>
+        )}
+
+        {showInstall && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-5">
+            <div>
+              <h3 className="text-sm font-medium text-[#E6E9EF]">Install AIO Studio (Android &amp; iOS)</h3>
+              <p className="text-xs text-[#8B95A7] mt-0.5">
+                Add to your home screen for full-screen launch, offline playback, and native-feeling controls.
+              </p>
+            </div>
+            <PWAInstallButton />
           </div>
         )}
 
@@ -337,6 +354,8 @@ export const SettingsExtraPanels: React.FC<SettingsExtraPanelsProps> = ({
   // Category: Data & Backups (IndexedDB health, Migration summary, Full Bundle Gate, Phase 3A Folder Sync, Phase 3B Drive OAuth gate)
   return (
     <div className="space-y-5">
+      <SettingsBackupCard {...settingsBackup} />
+
       <input
         ref={bundleInputRef}
         type="file"

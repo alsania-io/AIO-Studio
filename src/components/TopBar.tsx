@@ -115,7 +115,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const isStudio = activeView === 'studio';
 
   return (
-    <header className="relative z-30 flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-[#252C3B] bg-[#0E1117] px-3 lg:px-4 select-none">
+    <header className="relative z-30 flex min-h-[52px] shrink-0 items-center justify-between gap-2 border-b border-[#252C3B] bg-[#0E1117] pt-[env(safe-area-inset-top)] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] lg:px-4 select-none">
       {/* Hidden shared file pickers */}
       <input
         ref={projectInputRef}

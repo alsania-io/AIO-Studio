@@ -569,9 +569,9 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
   };
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col bg-[#0B0D11] text-[#E6E9EF] overflow-hidden">
+    <div className="flex flex-1 min-h-0 flex-col bg-[#0B0D11] text-[#E6E9EF] overflow-hidden pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-0">
       {/* Clean Single-Row Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#222938] bg-[#10141D] px-6 py-3 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#222938] bg-[#10141D] px-3 sm:px-6 py-3 shrink-0">
         <div className="flex items-center gap-4 min-w-0">
           <h1 className="font-display text-sm font-semibold tracking-tight text-[#E6E9EF] whitespace-nowrap">
             Studio Sync &amp; Lyric Lab
