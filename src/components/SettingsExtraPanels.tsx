@@ -25,6 +25,7 @@ import { StorageHealthInfo } from '../storage/indexedDb';
 import { KEY_SIGNATURES } from '../utils/music';
 import { SettingsBackupCard, SettingsBackupCardProps } from './SettingsBackupCard';
 import { PWAInstallButton } from './PWAInstallButton';
+import { GoogleDrivePickerPanel, GoogleDrivePickerPanelProps } from './GoogleDrivePickerPanel';
 
 export interface SettingsExtraPanelsProps {
   category: 'workspace' | 'audio' | 'accounts' | 'data';
@@ -55,6 +56,7 @@ export interface SettingsExtraPanelsProps {
   onOpenLinuxModal: () => void;
   onResetPrefs: () => void;
   settingsBackup: SettingsBackupCardProps;
+  googleDrive: GoogleDrivePickerPanelProps;
 }
 
 function matchesSearch(query: string, keywords: string): boolean {
@@ -92,6 +94,7 @@ export const SettingsExtraPanels: React.FC<SettingsExtraPanelsProps> = ({
   onOpenLinuxModal,
   onResetPrefs,
   settingsBackup,
+  googleDrive,
 }) => {
   const bundleInputRef = useRef<HTMLInputElement>(null);
   const legacyDeleteUnlocked = canDeleteLegacyKey(meta);
@@ -328,26 +331,30 @@ export const SettingsExtraPanels: React.FC<SettingsExtraPanelsProps> = ({
 
   if (category === 'accounts') {
     return (
-      <section className="rounded-xl border border-[#252C3B] bg-[#121620] p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <Cloud className="h-5 w-5 text-emerald-400 mt-0.5 shrink-0" />
-          <div>
-            <h3 className="text-sm font-semibold text-[#E6E9EF]">ACE Music / Ace Data Cloud Account</h3>
-            <p className="text-xs text-[#8B95A7] mt-0.5">
-              {aceMusicConnected
-                ? `Connected · ${aceMusicModelCount} audio model(s) loaded`
-                : 'Link your ACE-Step compatible API token for cloud music synthesis.'}
-            </p>
+      <div className="space-y-5">
+        <GoogleDrivePickerPanel {...googleDrive} compact />
+
+        <section className="rounded-xl border border-[#252C3B] bg-[#121620] p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <Cloud className="h-5 w-5 text-emerald-400 mt-0.5 shrink-0" />
+            <div>
+              <h3 className="text-sm font-semibold text-[#E6E9EF]">ACE Music / Ace Data Cloud Account</h3>
+              <p className="text-xs text-[#8B95A7] mt-0.5">
+                {aceMusicConnected
+                  ? `Connected · ${aceMusicModelCount} audio model(s) loaded`
+                  : 'Link your ACE-Step compatible API token for cloud music synthesis.'}
+              </p>
+            </div>
           </div>
-        </div>
-        <button
-          type="button"
-          onClick={onOpenAceMusic}
-          className="min-h-[44px] sm:min-h-[38px] rounded-lg border border-[#2C3546] bg-[#18202E] px-4 text-xs font-medium text-[#E6E9EF] hover:border-emerald-500/50"
-        >
-          {aceMusicConnected ? 'Manage' : 'Connect'}
-        </button>
-      </section>
+          <button
+            type="button"
+            onClick={onOpenAceMusic}
+            className="min-h-[44px] sm:min-h-[38px] rounded-lg border border-[#2C3546] bg-[#18202E] px-4 text-xs font-medium text-[#E6E9EF] hover:border-emerald-500/50"
+          >
+            {aceMusicConnected ? 'Manage' : 'Connect'}
+          </button>
+        </section>
+      </div>
     );
   }
 
@@ -654,19 +661,8 @@ export const SettingsExtraPanels: React.FC<SettingsExtraPanelsProps> = ({
         )}
       </section>
 
-      {/* Phase 3B: Google Drive OAuth (gated behind explicit consent) */}
-      <section className="rounded-xl border border-[#252C3B] bg-[#121620] p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-start gap-2.5">
-          <Cloud className="mt-0.5 h-5 w-5 text-[#7F8B9F] shrink-0" />
-          <div>
-            <h3 className="text-sm font-semibold text-[#E6E9EF]">Google Drive Cloud Sync (Phase 3B)</h3>
-            <p className="text-xs text-[#8B95A7] mt-0.5">
-              Uses least-privilege <span className="font-mono">drive.file</span> client-side OAuth (accesses only AIO Studio backup files). Ready to enable after you approve Google Drive OAuth access.
-            </p>
-          </div>
-        </div>
-        <span className="font-mono text-[11px] text-[#8B95A7] shrink-0">Awaiting OAuth approval</span>
-      </section>
+      {/* Google Drive & Google Picker */}
+      <GoogleDrivePickerPanel {...googleDrive} />
     </div>
   );
 };

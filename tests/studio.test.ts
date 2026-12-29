@@ -15,6 +15,7 @@ import {
 import { exportProjectToMidi, parseMidiFile } from '../src/utils/midi.ts';
 import { createDemoProject } from '../src/data/demoProject.ts';
 import { blendVoiceProfiles, getVoiceById } from '../src/data/voices.ts';
+import { classifyDriveFileName, getPickerMimeTypes } from '../src/lib/googlePicker.ts';
 import {
   DEFAULT_LIBRARY_META,
   TRASH_RETENTION_DAYS,
@@ -1021,5 +1022,18 @@ test('User Settings Backup rejects tampered data and weak Secret Store KDF param
     () => parseAndVerifySettingsBackup(JSON.stringify(weakEnvelope)),
     /safe bounds/
   );
+});
+
+test('Google Picker helpers classify Drive files and build MIME filters cleanly', () => {
+  assert.equal(classifyDriveFileName('vocals.wav', 'audio/wav'), 'audio');
+  assert.equal(classifyDriveFileName('beat.mp3', 'application/octet-stream'), 'audio');
+  assert.equal(classifyDriveFileName('melody.mid', 'audio/midi'), 'midi');
+  assert.equal(classifyDriveFileName('session.aceproj', 'application/octet-stream'), 'project');
+  assert.equal(classifyDriveFileName('aio-studio-full-library-2026-12-28.json', 'application/json'), 'project');
+  assert.equal(classifyDriveFileName('notes.pdf', 'application/pdf'), 'other');
+
+  assert.match(getPickerMimeTypes('audio'), /audio\/wav/);
+  assert.match(getPickerMimeTypes('midi'), /audio\/midi/);
+  assert.match(getPickerMimeTypes('projects'), /application\/json/);
 });
 

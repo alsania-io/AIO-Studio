@@ -8,6 +8,7 @@ import {
   FileMusic,
   FolderOpen,
   Globe,
+  HardDrive,
   Monitor,
   MoreHorizontal,
   Pause,
@@ -61,6 +62,7 @@ interface TopBarProps {
   activeView: AppView;
   onChangeView: (view: AppView) => void;
   onNewProject: () => void;
+  onOpenGoogleDrivePicker?: () => void;
 }
 
 const VIEW_LABELS: Record<AppView, string> = {
@@ -105,6 +107,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   activeView,
   onChangeView,
   onNewProject,
+  onOpenGoogleDrivePicker,
 }) => {
   const [menuOpen, setMenuOpen] = useState<'file' | 'export' | 'mobileMore' | null>(null);
   const [editingName, setEditingName] = useState(false);
@@ -213,6 +216,19 @@ export const TopBar: React.FC<TopBarProps> = ({
                     <FileAudio className="h-4 w-4 text-[#8B95A7]" />
                     Import Audio Track…
                   </button>
+                  {onOpenGoogleDrivePicker && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenGoogleDrivePicker();
+                        setMenuOpen(null);
+                      }}
+                      className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 text-left text-xs text-[#D5DAE3] hover:bg-[#1E2534]"
+                    >
+                      <HardDrive className="h-4 w-4 text-emerald-400" />
+                      Import from Google Drive…
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -386,6 +402,19 @@ export const TopBar: React.FC<TopBarProps> = ({
                         <FolderOpen className="h-3.5 w-3.5 text-[#8B95A7]" />
                         Open .aceproj…
                       </button>
+                      {onOpenGoogleDrivePicker && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onOpenGoogleDrivePicker();
+                            setMenuOpen(null);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-xs text-[#D5DAE3] hover:bg-[#1E2534]"
+                        >
+                          <HardDrive className="h-3.5 w-3.5 text-emerald-400" />
+                          Import from Google Drive…
+                        </button>
+                      )}
                       <div className="my-1 border-t border-[#252C3B]" />
                       <button
                         type="button"

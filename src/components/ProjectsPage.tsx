@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   FolderPlus,
+  HardDrive,
   LayoutGrid,
   List,
   MoreVertical,
@@ -62,6 +63,7 @@ interface ProjectsPageProps {
   onDismissMigrationNotice: () => void;
   onReviewMissingAudio: (projectId?: string) => void;
   onRetryLoad: () => void;
+  onOpenGoogleDrivePicker?: () => void;
   toolsProps: StudioToolsSectionProps;
 }
 
@@ -156,6 +158,7 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
   onDismissMigrationNotice,
   onReviewMissingAudio,
   onRetryLoad,
+  onOpenGoogleDrivePicker,
   toolsProps,
 }) => {
   const [query, setQuery] = useState('');
@@ -427,6 +430,16 @@ export const ProjectsPage: React.FC<ProjectsPageProps> = ({
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            {onOpenGoogleDrivePicker && (
+              <button
+                type="button"
+                onClick={onOpenGoogleDrivePicker}
+                className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#2C3546] bg-[#141923] px-3.5 text-sm font-medium text-[#E6E9EF] hover:border-emerald-500/50 transition-colors whitespace-nowrap"
+              >
+                <HardDrive className="h-4 w-4 text-emerald-400" />
+                <span>Drive</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenNewProject}

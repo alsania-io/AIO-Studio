@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
+  HardDrive,
   Loader2,
   Pin,
   Settings,
@@ -26,6 +27,7 @@ interface HomePageProps {
   onOpenModelSettings: () => void;
   onDismissMigrationNotice: () => void;
   onReviewMissingAudio: () => void;
+  onOpenGoogleDrivePicker?: () => void;
   toolsProps: StudioToolsSectionProps;
 }
 
@@ -44,6 +46,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   onOpenModelSettings,
   onDismissMigrationNotice,
   onReviewMissingAudio,
+  onOpenGoogleDrivePicker,
   toolsProps,
 }) => {
   const [composerMode, setComposerMode] = useState<'simple' | 'custom'>('simple');
@@ -322,18 +325,30 @@ export const HomePage: React.FC<HomePageProps> = ({
 
         {/* Recent Projects Strip */}
         <section aria-labelledby="recent-projects-heading" className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 id="recent-projects-heading" className="font-display text-sm font-semibold tracking-tight text-[#E6E9EF]">
               Recent Projects
             </h2>
-            <button
-              type="button"
-              onClick={onViewAllProjects}
-              className="inline-flex min-h-[36px] items-center gap-1 text-xs font-medium text-emerald-400 hover:text-emerald-300"
-            >
-              View all projects
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex items-center gap-3">
+              {onOpenGoogleDrivePicker && (
+                <button
+                  type="button"
+                  onClick={onOpenGoogleDrivePicker}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-[#252C3B] bg-[#11151C] px-2.5 text-xs font-medium text-[#D5DAE3] hover:border-emerald-500/50 hover:text-white transition-colors"
+                >
+                  <HardDrive className="h-3.5 w-3.5 text-emerald-400" />
+                  Drive
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onViewAllProjects}
+                className="inline-flex min-h-[36px] items-center gap-1 text-xs font-medium text-emerald-400 hover:text-emerald-300"
+              >
+                View all projects
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
 
           <div className="divide-y divide-[#1E2534] rounded-xl border border-[#252C3B] bg-[#11151C]">

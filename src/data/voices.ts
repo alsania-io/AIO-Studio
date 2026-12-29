@@ -1,5 +1,10 @@
 import { VoiceProfile } from '../types/studio';
 
+const BASE_URL =
+  (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+
+const voiceAsset = (file: string): string => `${BASE_URL}src/assets/images/${file}`;
+
 export const VOICE_PROFILES: VoiceProfile[] = [
   {
     id: 'elena-soprano',
@@ -10,7 +15,7 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     genre: 'Indie Pop',
     languages: ['English', 'Spanish', 'French'],
     accentColor: '#10B981',
-    imageUrl: '/src/assets/images/voice_elena_soprano_1797813490404.jpg',
+    imageUrl: voiceAsset('voice_elena_soprano_1797813490404.jpg'),
     description: 'Airy, crystalline indie-pop lead with responsive upper register and intimate breath detail.',
     formantShift: 1.18,
     brightness: 3600,
@@ -28,7 +33,7 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     genre: 'Neo-Soul',
     languages: ['English', 'Portuguese'],
     accentColor: '#F59E0B',
-    imageUrl: '/src/assets/images/voice_marcus_baritone_1797813490129.jpg',
+    imageUrl: voiceAsset('voice_marcus_baritone_1797813490129.jpg'),
     description: 'Rich chest-voice warmth suited for neo-soul ballads, R&B leads, and low harmonies.',
     formantShift: 0.86,
     brightness: 2150,
@@ -46,7 +51,7 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     genre: 'Alt Pop / J-Pop',
     languages: ['English', 'Japanese', 'Korean'],
     accentColor: '#38BDF8',
-    imageUrl: '/src/assets/images/voice_hana_alto_1797813490485.jpg',
+    imageUrl: voiceAsset('voice_hana_alto_1797813490485.jpg'),
     description: 'Smooth focused midrange with clean articulation across rapid lyric passages.',
     formantShift: 1.07,
     brightness: 3100,
@@ -64,7 +69,7 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     genre: 'Cinematic Choral',
     languages: ['Latin', 'English', 'Italian'],
     accentColor: '#8B5CF6',
-    imageUrl: '/src/assets/images/voice_solstice_choir_1797813491088.jpg',
+    imageUrl: voiceAsset('voice_solstice_choir_1797813491088.jpg'),
     description: 'Multi-voice chamber choir with natural stereo spread and soft vowel blend.',
     formantShift: 1.02,
     brightness: 2650,
@@ -116,7 +121,7 @@ export const VOICE_PROFILES: VoiceProfile[] = [
     genre: 'Orchestral',
     languages: ['MIDI'],
     accentColor: '#38BDF8',
-    imageUrl: '/src/assets/images/voice_chorus_strings_1797813491451.jpg',
+    imageUrl: voiceAsset('voice_chorus_strings_1797813491451.jpg'),
     description: 'Expressive ensemble strings with warm bow attack and harmonic swells.',
     formantShift: 1,
     brightness: 2400,

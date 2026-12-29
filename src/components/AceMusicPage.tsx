@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   Globe,
+  HardDrive,
   Loader2,
   Monitor,
   RotateCw,
@@ -27,6 +28,7 @@ interface AceMusicPageProps {
   onOpenStudioSync: () => void;
   onOpenApiSettings: () => void;
   onImportAudioFile: (file: File) => Promise<void>;
+  onOpenGoogleDrivePicker?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -44,6 +46,7 @@ export const AceMusicPage: React.FC<AceMusicPageProps> = ({
   onOpenStudioSync,
   onOpenApiSettings,
   onImportAudioFile,
+  onOpenGoogleDrivePicker,
   onNotify,
 }) => {
   const [windowMode, setWindowMode] = useState<WindowMode>('bridge');
@@ -203,6 +206,18 @@ export const AceMusicPage: React.FC<AceMusicPageProps> = ({
               Direct Iframe
             </button>
           </div>
+
+          {onOpenGoogleDrivePicker && (
+            <button
+              type="button"
+              onClick={onOpenGoogleDrivePicker}
+              title="Browse Google Drive with Google Picker"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#2C3546] bg-[#161C28] px-2.5 py-1.5 text-[11px] font-medium text-[#D5DAE3] hover:border-emerald-500/50 hover:text-white"
+            >
+              <HardDrive className="h-3.5 w-3.5 text-emerald-400" />
+              <span className="hidden md:inline">Drive</span>
+            </button>
+          )}
 
           <button
             type="button"

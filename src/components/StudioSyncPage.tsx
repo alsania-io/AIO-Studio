@@ -9,6 +9,7 @@ import {
   Copy,
   ExternalLink,
   Globe,
+  HardDrive,
   History,
   Loader2,
   Music2,
@@ -50,6 +51,7 @@ interface StudioSyncPageProps {
   onBackToStudio: () => void;
   onPushLyricsToClip: (lyricsText: string) => void;
   onImportAudioFile: (file: File) => Promise<void>;
+  onOpenGoogleDrivePicker?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -73,6 +75,7 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
   onBackToStudio,
   onPushLyricsToClip,
   onImportAudioFile,
+  onOpenGoogleDrivePicker,
   onNotify,
 }) => {
   const [busyRole, setBusyRole] = useState<SyncCapability | null>(null);
@@ -597,7 +600,17 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
+          {onOpenGoogleDrivePicker && (
+            <button
+              type="button"
+              onClick={onOpenGoogleDrivePicker}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-[#2C3546] bg-[#161C28] px-3 py-1.5 text-xs font-medium text-[#D5DAE3] hover:border-emerald-500/50 hover:text-white transition-colors whitespace-nowrap"
+            >
+              <HardDrive className="h-3.5 w-3.5 text-emerald-400" />
+              Drive
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenSettings}

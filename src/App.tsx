@@ -34,6 +34,25 @@ import { AceMusicPage } from './components/AceMusicPage';
 import { StudioSyncPage } from './components/StudioSyncPage';
 import { StemCommitPayload, StemSeparatorModal } from './components/StemSeparatorModal';
 import { SettingsPage } from './components/SettingsPage';
+import { GoogleDrivePickerModal, GoogleDrivePickerPanelProps } from './components/GoogleDrivePickerPanel';
+import {
+  clearCachedAccessToken,
+  getAccessToken,
+  googleSignIn,
+  initAuth,
+  logout as googleLogout,
+} from './lib/googleAuth';
+import {
+  DriveAuthError,
+  DriveFileMetadata,
+  PickerFilterMode,
+  classifyDriveFileName,
+  deleteDriveFile,
+  downloadDriveFile,
+  listDriveFiles,
+  openGooglePicker,
+  uploadBlobToDrive,
+} from './lib/googlePicker';
 import {
   ActiveAiModelSelection,
   ByokVaultState,
@@ -209,6 +228,21 @@ export default function App() {
   const [syncFolderHandle, setSyncFolderHandle] = useState<FileSystemDirectoryHandle | null>(null);
   const [folderSyncBusy, setFolderSyncBusy] = useState(false);
   const [syncDiffs, setSyncDiffs] = useState<SyncDiffItem[]>([]);
+
+  // Google Drive & Google Picker auth state (access token lives strictly in memory in src/lib/googleAuth.ts)
+  const [isCheckingGoogleAuth, setIsCheckingGoogleAuth] = useState(true);
+  const [googleNeedsAuth, setGoogleNeedsAuth] = useState(true);
+  const [googleSigningIn, setGoogleSigningIn] = useState(false);
+  const [googleAuthNotice, setGoogleAuthNotice] = useState<string | null>(null);
+  const [googleUserEmail, setGoogleUserEmail] = useState<string | null>(null);
+  const [googleUserDisplayName, setGoogleUserDisplayName] = useState<string | null>(null);
+  const [googleDriveFiles, setGoogleDriveFiles] = useState<DriveFileMetadata[]>([]);
+  const [googleLoadingFiles, setGoogleLoadingFiles] = useState(false);
+  const [googleDriveError, setGoogleDriveError] = useState<string | null>(null);
+  const [googleBusyAction, setGoogleBusyAction] = useState<
+    'picker' | 'import' | 'upload-project' | 'upload-bundle' | 'delete' | null
+  >(null);
+  const [googlePickerModalOpen, setGooglePickerModalOpen] = useState(false);
 
   // Encrypted Secret Store (Web Crypto AES-256-GCM envelope in IndexedDB; key & decrypted values stay in JS memory only)
   const [secretVaultEnvelope, setSecretVaultEnvelope] = useState<EncryptedSecretVaultEnvelope | null>(null);
@@ -1672,6 +1706,321 @@ export default function App() {
     }
   };
 
+  // --- Google Drive & Google Picker handlers ---
+  const handleDriveAuthFailure = useCallback((notice?: string) => {
+    clearCachedAccessToken();
+    setGoogleNeedsAuth(true);
+    setGoogleUserEmail(null);
+    setGoogleUserDisplayName(null);
+    setGoogleDriveFiles([]);
+    setGoogleDriveError(null);
+    setGoogleAuthNotice(
+      notice || 'Your Google Drive session expired. Please sign in again to continue.'
+    );
+  }, []);
+
+  const refreshGoogleDriveFiles = useCallback(async (explicitToken?: string) => {
+    const token = explicitToken || getAccessToken();
+    if (!token) {
+      handleDriveAuthFailure('Sign in with Google to view your connected Drive files.');
+      return;
+    }
+    setGoogleLoadingFiles(true);
+    setGoogleDriveError(null);
+    try {
+      const files = await listDriveFiles(token, 20);
+      setGoogleDriveFiles(files);
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        handleDriveAuthFailure(err.message);
+      } else {
+        setGoogleDriveError(
+          err instanceof Error ? err.message : 'Could not load files from Google Drive.'
+        );
+      }
+    } finally {
+      setGoogleLoadingFiles(false);
+    }
+  }, [handleDriveAuthFailure]);
+
+  useEffect(() => {
+    const unsubscribe = initAuth(
+      (signedInUser, accessToken) => {
+        setGoogleUserEmail(signedInUser.email);
+        setGoogleUserDisplayName(signedInUser.displayName);
+        setGoogleNeedsAuth(false);
+        setIsCheckingGoogleAuth(false);
+        void refreshGoogleDriveFiles(accessToken);
+      },
+      () => {
+        setGoogleUserEmail(null);
+        setGoogleUserDisplayName(null);
+        setGoogleDriveFiles([]);
+        setGoogleNeedsAuth(true);
+        setIsCheckingGoogleAuth(false);
+      }
+    );
+    return unsubscribe;
+  }, [refreshGoogleDriveFiles]);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    setGoogleSigningIn(true);
+    setGoogleAuthNotice(null);
+    setGoogleDriveError(null);
+    try {
+      const { user, accessToken } = await googleSignIn();
+      setGoogleUserEmail(user.email);
+      setGoogleUserDisplayName(user.displayName);
+      setGoogleNeedsAuth(false);
+      notify(`Connected Google Drive (${user.email || 'Google account'}).`);
+      await refreshGoogleDriveFiles(accessToken);
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Sign-in was cancelled or blocked. Please allow pop-ups and try again.';
+      setGoogleAuthNotice(msg);
+    } finally {
+      setGoogleSigningIn(false);
+    }
+  }, [notify, refreshGoogleDriveFiles]);
+
+  const handleGoogleSignOut = useCallback(async () => {
+    try {
+      await googleLogout();
+      setGoogleNeedsAuth(true);
+      setGoogleUserEmail(null);
+      setGoogleUserDisplayName(null);
+      setGoogleDriveFiles([]);
+      setGoogleDriveError(null);
+      setGoogleAuthNotice(null);
+      notify('Signed out of Google Drive.');
+    } catch {
+      notify('Could not sign out of Google Drive.');
+    }
+  }, [notify]);
+
+  const importDownloadedDriveFile = useCallback(
+    async (file: File) => {
+      const kind = classifyDriveFileName(file.name, file.type);
+      if (kind === 'midi') {
+        await handleImportMidiFile(file);
+        setGooglePickerModalOpen(false);
+        setActiveView('studio');
+        return;
+      }
+      if (kind === 'audio') {
+        await handleImportAudioFile(file);
+        setGooglePickerModalOpen(false);
+        setActiveView('studio');
+        return;
+      }
+      if (file.name.toLowerCase().endsWith('.json') || file.type === 'application/json') {
+        try {
+          const parsed = JSON.parse(await file.text()) as Record<string, unknown>;
+          if (parsed && parsed.format === 'aio-studio-settings-backup') {
+            setGooglePickerModalOpen(false);
+            setSettingsCategory('data');
+            setActiveView('settings');
+            notify(
+              `Downloaded "${file.name}". Use Settings → User Settings Backup → Restore to review and apply it safely.`
+            );
+            return;
+          }
+          if (parsed && Array.isArray(parsed.projects) && Array.isArray(parsed.audioManifest)) {
+            await handleImportFullBundleFile(file);
+            setGooglePickerModalOpen(false);
+            return;
+          }
+          if (parsed && Array.isArray(parsed.tracks)) {
+            await handleOpenProjectFile(file);
+            setGooglePickerModalOpen(false);
+            return;
+          }
+        } catch {
+          notify(`Could not parse JSON file "${file.name}".`);
+          return;
+        }
+      }
+      await handleQuickImportAnyFile(file);
+      setGooglePickerModalOpen(false);
+    },
+    [handleImportAudioFile, handleImportFullBundleFile, handleImportMidiFile, handleOpenProjectFile, handleQuickImportAnyFile, notify]
+  );
+
+  const handleImportGoogleDriveFile = useCallback(
+    async (picked: { id: string; name: string; mimeType: string }) => {
+      const token = getAccessToken();
+      if (!token) {
+        handleDriveAuthFailure('Sign in with Google to import files from Drive.');
+        return;
+      }
+      setGoogleBusyAction('import');
+      setGoogleDriveError(null);
+      try {
+        const file = await downloadDriveFile(picked.id, picked.name, picked.mimeType, token);
+        await importDownloadedDriveFile(file);
+      } catch (err) {
+        if (err instanceof DriveAuthError) {
+          handleDriveAuthFailure(err.message);
+        } else {
+          setGoogleDriveError(
+            err instanceof Error ? err.message : `Could not import "${picked.name}".`
+          );
+        }
+      } finally {
+        setGoogleBusyAction(null);
+      }
+    },
+    [handleDriveAuthFailure, importDownloadedDriveFile]
+  );
+
+  const handleOpenGooglePicker = useCallback(
+    async (mode: PickerFilterMode) => {
+      const token = getAccessToken();
+      if (!token) {
+        handleDriveAuthFailure('Sign in with Google to open Google Picker.');
+        return;
+      }
+      setGoogleBusyAction('picker');
+      setGoogleDriveError(null);
+      try {
+        const selected = await openGooglePicker(token, {
+          mode,
+          multiSelect: false,
+          includeUpload: true,
+        });
+        if (selected.length === 0) {
+          return;
+        }
+        setGoogleBusyAction('import');
+        const first = selected[0];
+        const file = await downloadDriveFile(first.id, first.name, first.mimeType, token);
+        await importDownloadedDriveFile(file);
+        void refreshGoogleDriveFiles(token);
+      } catch (err) {
+        if (err instanceof DriveAuthError) {
+          handleDriveAuthFailure(err.message);
+        } else {
+          setGoogleDriveError(
+            err instanceof Error ? err.message : 'Google Picker could not be opened.'
+          );
+        }
+      } finally {
+        setGoogleBusyAction(null);
+      }
+    },
+    [handleDriveAuthFailure, importDownloadedDriveFile, refreshGoogleDriveFiles]
+  );
+
+  const handleUploadActiveProjectToDrive = useCallback(async () => {
+    const token = getAccessToken();
+    if (!token) {
+      handleDriveAuthFailure('Sign in with Google to save projects to Drive.');
+      return;
+    }
+    setGoogleBusyAction('upload-project');
+    setGoogleDriveError(null);
+    try {
+      const safeSlug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project';
+      const fileName = `${safeSlug}.aceproj`;
+      const blob = new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' });
+      const uploaded = await uploadBlobToDrive(blob, fileName, 'application/json', token);
+      notify(`Saved "${uploaded.name}" to Google Drive.`);
+      await refreshGoogleDriveFiles(token);
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        handleDriveAuthFailure(err.message);
+      } else {
+        setGoogleDriveError(
+          err instanceof Error ? err.message : 'Could not save project to Google Drive.'
+        );
+      }
+    } finally {
+      setGoogleBusyAction(null);
+    }
+  }, [handleDriveAuthFailure, notify, project, refreshGoogleDriveFiles]);
+
+  const handleUploadFullLibraryBundleToDrive = useCallback(async () => {
+    const token = getAccessToken();
+    if (!token) {
+      handleDriveAuthFailure('Sign in with Google to back up your library to Drive.');
+      return;
+    }
+    setGoogleBusyAction('upload-bundle');
+    setGoogleDriveError(null);
+    try {
+      const bundle = await buildFullLibraryBundle();
+      const fileName = `aio-studio-full-library-${new Date().toISOString().slice(0, 10)}.json`;
+      const blob = new Blob([JSON.stringify(bundle)], { type: 'application/json' });
+      const uploaded = await uploadBlobToDrive(blob, fileName, 'application/json', token);
+      const nextMeta: LibraryMeta = { ...meta, lastFullLibraryExportAt: bundle.exportedAt };
+      setMeta(nextMeta);
+      await putMeta(nextMeta);
+      notify(`Backed up "${uploaded.name}" (${bundle.projects.length} projects) to Google Drive.`);
+      await refreshGoogleDriveFiles(token);
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        handleDriveAuthFailure(err.message);
+      } else {
+        setGoogleDriveError(
+          err instanceof Error ? err.message : 'Could not back up library bundle to Google Drive.'
+        );
+      }
+    } finally {
+      setGoogleBusyAction(null);
+    }
+  }, [handleDriveAuthFailure, meta, notify, refreshGoogleDriveFiles]);
+
+  const handleDeleteGoogleDriveFile = useCallback(
+    async (fileId: string, fileName: string) => {
+      const token = getAccessToken();
+      if (!token) {
+        handleDriveAuthFailure('Sign in with Google to manage Drive files.');
+        return;
+      }
+      setGoogleBusyAction('delete');
+      setGoogleDriveError(null);
+      try {
+        await deleteDriveFile(fileId, token);
+        setGoogleDriveFiles((prev) => prev.filter((f) => f.id !== fileId));
+        notify(`Deleted "${fileName}" from Google Drive.`);
+      } catch (err) {
+        if (err instanceof DriveAuthError) {
+          handleDriveAuthFailure(err.message);
+        } else {
+          setGoogleDriveError(
+            err instanceof Error ? err.message : `Could not delete "${fileName}".`
+          );
+        }
+      } finally {
+        setGoogleBusyAction(null);
+      }
+    },
+    [handleDriveAuthFailure, notify]
+  );
+
+  const googleDrivePanelProps: GoogleDrivePickerPanelProps = {
+    isCheckingAuth: isCheckingGoogleAuth,
+    needsAuth: googleNeedsAuth,
+    isSigningIn: googleSigningIn,
+    authNotice: googleAuthNotice,
+    userEmail: googleUserEmail,
+    userDisplayName: googleUserDisplayName,
+    driveFiles: googleDriveFiles,
+    loadingFiles: googleLoadingFiles,
+    driveError: googleDriveError,
+    busyAction: googleBusyAction,
+    onSignIn: () => void handleGoogleSignIn(),
+    onSignOut: () => void handleGoogleSignOut(),
+    onRefreshFiles: () => void refreshGoogleDriveFiles(),
+    onOpenPicker: (mode) => void handleOpenGooglePicker(mode),
+    onImportDriveFile: (file) => void handleImportGoogleDriveFile(file),
+    onUploadActiveProject: () => void handleUploadActiveProjectToDrive(),
+    onUploadFullLibraryBundle: () => void handleUploadFullLibraryBundleToDrive(),
+    onDeleteDriveFile: (id, name) => void handleDeleteGoogleDriveFile(id, name),
+  };
+
   // Shared Lock 2 creation flow used by BOTH Home ("Create Song") and Projects ("+ New Project")
   const handleSharedCreateSong = useCallback(
     async (input: CreateSongInput) => {
@@ -2145,6 +2494,7 @@ export default function App() {
           activeView={activeView}
           onChangeView={setActiveView}
           onNewProject={() => setNewProjectOpen(true)}
+          onOpenGoogleDrivePicker={() => setGooglePickerModalOpen(true)}
         />
 
         {/* Phase 2: Suno-Inspired Home Front Door */}
@@ -2169,6 +2519,7 @@ export default function App() {
               putMeta(nextMeta).catch(() => {});
             }}
             onReviewMissingAudio={() => handleReviewMissingAudio()}
+            onOpenGoogleDrivePicker={() => setGooglePickerModalOpen(true)}
             toolsProps={sharedToolsProps}
           />
         )}
@@ -2249,6 +2600,7 @@ export default function App() {
             }}
             onReviewMissingAudio={handleReviewMissingAudio}
             onRetryLoad={() => void refreshLibrary()}
+            onOpenGoogleDrivePicker={() => setGooglePickerModalOpen(true)}
             toolsProps={sharedToolsProps}
           />
         )}
@@ -2630,6 +2982,7 @@ export default function App() {
             notify(`Synced lyrics onto ${nextNotes.length} note(s) in "${selectedClip.name}".`);
           }}
           onImportAudioFile={handleImportAudioFile}
+          onOpenGoogleDrivePicker={() => setGooglePickerModalOpen(true)}
           onNotify={notify}
         />
       )}
@@ -2642,6 +2995,7 @@ export default function App() {
           onOpenStudioSync={() => setActiveView('write')}
           onOpenApiSettings={() => setAceMusicOpen(true)}
           onImportAudioFile={handleImportAudioFile}
+          onOpenGoogleDrivePicker={() => setGooglePickerModalOpen(true)}
           onNotify={notify}
         />
       )}
@@ -2727,6 +3081,7 @@ export default function App() {
               onExportSettingsBackup: handleExportSettingsBackup,
               onRestoreSettingsBackup: handleRestoreSettingsBackup,
             },
+            googleDrive: googleDrivePanelProps,
           }}
           secretStore={{
             envelope: secretVaultEnvelope,
@@ -2872,6 +3227,12 @@ export default function App() {
         projectBpm={project.bpm}
         onClose={() => setStemModalOpen(false)}
         onCommitStems={handleCommitStems}
+      />
+
+      <GoogleDrivePickerModal
+        open={googlePickerModalOpen}
+        onClose={() => setGooglePickerModalOpen(false)}
+        {...googleDrivePanelProps}
       />
 
       {/* Offline Banner */}
