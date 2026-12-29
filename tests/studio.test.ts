@@ -1,0 +1,777 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  chordSymbolToMidi,
+  formatBarBeat,
+  frequencyToMidi,
+  mapLyricsOntoNotes,
+  midiToFrequency,
+  midiToNoteName,
+  parseSyllableToPhoneme,
+  sampleAutomation,
+  samplePitchCurve,
+  splitLyricsToSyllables,
+} from '../src/utils/music.ts';
+import { exportProjectToMidi, parseMidiFile } from '../src/utils/midi.ts';
+import { createDemoProject } from '../src/data/demoProject.ts';
+import { blendVoiceProfiles, getVoiceById } from '../src/data/voices.ts';
+import {
+  DEFAULT_LIBRARY_META,
+  TRASH_RETENTION_DAYS,
+  canDeleteLegacyKey,
+  compareSyncManifests,
+  computeProjectChecksum,
+  computeProjectPreview,
+  computeVirtualWindow,
+  daysUntilPurge,
+  filterAndSortEnvelopes,
+  getMissingAudioClips,
+  isPurgeDue,
+  restoreEnvelopeFromTrash,
+  trashEnvelope,
+  wrapProjectEnvelope,
+} from '../src/types/library.ts';
+import { createSongProject } from '../src/utils/projectFactory.ts';
+
+test('MIDI pitch and frequency conversion round-trips accurately', () => {
+  assert.equal(Math.round(midiToFrequency(69)), 440);
+  assert.equal(Math.round(frequencyToMidi(440)), 69);
+  assert.equal(midiToNoteName(60), 'C4');
+  assert.equal(midiToNoteName(69), 'A4');
+});
+
+test('Bar:Beat timecode formatter uses 1-based bars and beats', () => {
+  assert.equal(formatBarBeat(0, 4), '01:01.00');
+  assert.equal(formatBarBeat(5.5, 4), '02:02.50');
+});
+
+test('Lyric syllable splitter handles hyphens and melisma markers', () => {
+  const syllables = splitLyricsToSyllables('Sil-ver lights - a-cross the sky');
+  assert.deepEqual(syllables, ['Sil', 'ver', 'lights', '-', 'a', 'cross', 'the', 'sky']);
+
+  const demo = createDemoProject();
+  const lead = demo.tracks[0].clips[0];
+  const updated = mapLyricsOntoNotes(lead.notes.slice(0, 4), 'Hel-lo world -');
+  assert.equal(updated[0].lyric, 'Hel');
+  assert.equal(updated[3].lyric, '-');
+});
+
+test('Phoneme parser classifies vowels, fricatives, and melisma', () => {
+  const sky = parseSyllableToPhoneme('sky', 1.0);
+  assert.equal(sky.hasFricativeOnset, true);
+  assert.equal(sky.isMelisma, false);
+
+  const mel = parseSyllableToPhoneme('-', 1.15);
+  assert.equal(mel.isMelisma, true);
+  assert.ok(mel.vowel.f1 > 750);
+});
+
+test('Automation and pitch curve samplers interpolate cleanly', () => {
+  const auto = sampleAutomation([{ beat: 0, value: 0.2 }, { beat: 4, value: 0.8 }], 2, 0.5);
+  assert.ok(Math.abs(auto - 0.5) < 0.001);
+
+  const curve = samplePitchCurve([{ beat: 1, offsetSemitones: -1 }, { beat: 1.5, offsetSemitones: 1 }], 1.25);
+  assert.ok(Math.abs(curve - 0) < 0.001);
+});
+
+test('Chord symbol parser resolves triads and seventh chords', () => {
+  assert.deepEqual(chordSymbolToMidi('C', 3), [48, 52, 55]);
+  assert.deepEqual(chordSymbolToMidi('Am7', 3), [57, 60, 64, 67]);
+});
+
+test('VoiceMix blends formant shift and breathiness between seeds', () => {
+  const elena = getVoiceById('elena-soprano');
+  const marcus = getVoiceById('marcus-baritone');
+  const mixed = blendVoiceProfiles(elena, marcus.id, 0.5);
+  assert.ok(mixed.formantShift < elena.formantShift && mixed.formantShift > marcus.formantShift);
+  assert.ok(mixed.name.includes('Elena') && mixed.name.includes('Marcus'));
+});
+
+test('SMF Type 1 MIDI export and import round-trip preserves notes and BPM', () => {
+  const demo = createDemoProject();
+  const midiBytes = exportProjectToMidi(demo);
+  assert.equal(String.fromCharCode(midiBytes[0], midiBytes[1], midiBytes[2], midiBytes[3]), 'MThd');
+
+  const parsed = parseMidiFile(midiBytes);
+  assert.equal(parsed.bpm, demo.bpm);
+  assert.ok(parsed.notes.length >= demo.tracks[0].clips[0].notes.length);
+  assert.ok(parsed.notes.some((n) => n.lyric === 'Sil'));
+});
+
+import {
+  ACE_STEP_XL_MODELS,
+  buildAceStepPayload,
+  createAceMusicSession,
+  deleteAceMusicSession,
+  extractBearerToken,
+  getAceMusicSession,
+  isAceStepXlTurbo,
+  isAllowedAudioUrl,
+  normalizeModelsResponse,
+  normalizeTaskResult,
+} from '../server/acemusic.ts';
+
+test('acemusic audio URL allowlist blocks SSRF, HTTP, and private hosts', () => {
+  assert.equal(isAllowedAudioUrl('https://cdn.acemusic.ai/outputs/song.mp3'), true);
+  assert.equal(isAllowedAudioUrl('https://api.acedata.cloud/files/track.wav'), true);
+  assert.equal(isAllowedAudioUrl('http://cdn.acemusic.ai/outputs/song.mp3'), false);
+  assert.equal(isAllowedAudioUrl('https://127.0.0.1/secret'), false);
+  assert.equal(isAllowedAudioUrl('https://169.254.169.254/latest/meta-data'), false);
+  assert.equal(isAllowedAudioUrl('https://evil.example.com/acemusic.ai.mp3'), false);
+});
+
+test('acemusic model and task normalizers parse common response shapes', () => {
+  const models = normalizeModelsResponse({
+    data: [{ id: 'acemusic/acestep-v1.5-turbo', name: 'ACE-Step 1.5 Turbo' }, 'acemusic-v1.1'],
+  });
+  assert.equal(models.length, 2);
+  assert.equal(models[0].id, 'acemusic/acestep-v1.5-turbo');
+  assert.equal(models[1].id, 'acemusic-v1.1');
+
+  const task = normalizeTaskResult('job-1', {
+    data: [{ status: 1, result: JSON.stringify([{ file: 'https://cdn.acemusic.ai/out.wav' }]) }],
+  });
+  assert.equal(task.status, 'succeeded');
+  assert.deepEqual(task.audioUrls, ['https://cdn.acemusic.ai/out.wav']);
+});
+
+test('acemusic session store creates, resolves, and deletes opaque bearer sessions', () => {
+  const { sessionId } = createAceMusicSession('test-secret-token', 'acemusic', 'https://api.acemusic.ai');
+  assert.equal(extractBearerToken(`Bearer ${sessionId}`), sessionId);
+  assert.equal(getAceMusicSession(sessionId)?.token, 'test-secret-token');
+  assert.equal(deleteAceMusicSession(sessionId), true);
+  assert.equal(getAceMusicSession(sessionId), null);
+});
+
+test('ACE-Step v1.5 XL catalog exposes turbo, sft, and base checkpoints with proper defaults', () => {
+  const ids = ACE_STEP_XL_MODELS.map((m) => m.id);
+  assert.deepEqual(ids, ['acestep-v15-xl-turbo', 'acestep-v15-xl-sft', 'acestep-v15-xl-base']);
+
+  const turbo = ACE_STEP_XL_MODELS[0];
+  assert.equal(turbo.defaultSteps, 8);
+  assert.equal(turbo.defaultGuidanceScale, 1.0);
+  assert.equal(turbo.supportsCfg, false);
+  assert.equal(isAceStepXlTurbo(turbo.id), true);
+
+  const base = ACE_STEP_XL_MODELS[2];
+  assert.equal(base.defaultSteps, 50);
+  assert.equal(base.supportsCfg, true);
+  assert.ok(base.supportedTasks?.includes('cover'));
+  assert.ok(base.supportedTasks?.includes('repaint'));
+  assert.ok(base.supportedTasks?.includes('extract'));
+  assert.equal(isAceStepXlTurbo(base.id), false);
+});
+
+test('buildAceStepPayload locks Turbo CFG to 1.0, clamps bounds, and supports instrumental mode', () => {
+  const turboPayload = buildAceStepPayload({
+    model: 'acestep-v15-xl-turbo',
+    prompt: 'warm synthwave lead',
+    lyrics: 'ignored lyrics',
+    instrumental: true,
+    bpm: 300,
+    keySignature: 'C minor',
+    durationSeconds: 500,
+    language: 'en',
+    inferenceSteps: 8,
+    guidanceScale: 9.5,
+    shift: 12,
+    seed: 42,
+    thinking: false,
+    audioFormat: 'flac',
+  });
+  assert.equal(turboPayload.guidance_scale, 1.0);
+  assert.equal(turboPayload.lyrics, '[Instrumental]');
+  assert.equal(turboPayload.bpm, 220);
+  assert.equal(turboPayload.audio_duration, 240);
+  assert.equal(turboPayload.shift, 8);
+  assert.equal(turboPayload.caption, 'warm synthwave lead');
+  assert.equal(turboPayload.prompt, 'warm synthwave lead');
+  assert.equal(turboPayload.audio_format, 'flac');
+  assert.equal(turboPayload.thinking, false);
+
+  const sftPayload = buildAceStepPayload({
+    model: 'acestep-v15-xl-sft',
+    prompt: 'acoustic ballad',
+    lyrics: 'quiet rain',
+    bpm: 78,
+    keySignature: 'G major',
+    durationSeconds: 60,
+    language: 'en',
+    taskType: 'text2music',
+    inferenceSteps: 50,
+    guidanceScale: 7.5,
+  });
+  assert.equal(sftPayload.guidance_scale, 7.5);
+  assert.equal(sftPayload.inference_steps, 50);
+  assert.equal(sftPayload.thinking, true);
+});
+
+test('normalizeTaskResult parses /v1/jobs output_url and files[] envelopes', () => {
+  const job1 = normalizeTaskResult('xl-1', {
+    status: 'completed',
+    output_url: 'https://cdn.acemusic.ai/xl/out1.wav',
+  });
+  assert.equal(job1.status, 'succeeded');
+  assert.deepEqual(job1.audioUrls, ['https://cdn.acemusic.ai/xl/out1.wav']);
+
+  const job2 = normalizeTaskResult('xl-2', {
+    data: {
+      status: 'done',
+      files: [{ url: 'https://cdn.acedata.cloud/xl/out2.flac' }],
+    },
+  });
+  assert.equal(job2.status, 'succeeded');
+  assert.deepEqual(job2.audioUrls, ['https://cdn.acedata.cloud/xl/out2.flac']);
+
+  const job3 = normalizeTaskResult('xl-3', { status: 'cancelled', message: 'User aborted' });
+  assert.equal(job3.status, 'failed');
+  assert.equal(job3.error, 'User aborted');
+});
+
+import {
+  extractPeaksFromChannels,
+  measureStereoWidth,
+  separateStemArrays,
+} from '../src/utils/stemSeparator.ts';
+
+test('stem separator detects stereo width accurately', () => {
+  const sr = 16000;
+  const len = 4096;
+  const mono = new Float32Array(len);
+  const sideL = new Float32Array(len);
+  const sideR = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    mono[i] = Math.sin((2 * Math.PI * 440 * i) / sr) * 0.4;
+    const s = Math.sin((2 * Math.PI * 660 * i) / sr) * 0.4;
+    sideL[i] = mono[i] + s;
+    sideR[i] = mono[i] - s;
+  }
+  assert.ok(measureStereoWidth([mono, mono]) < 0.001);
+  assert.ok(measureStereoWidth([sideL, sideR]) > 0.5);
+});
+
+test('stem separator isolates center vocals from wide stereo accompaniment and conserves sum', () => {
+  const sr = 16000;
+  const len = sr; // 1 second
+  const left = new Float32Array(len);
+  const right = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    const vocal = 0.45 * Math.sin((2 * Math.PI * 440 * i) / sr);
+    const wideInst = 0.35 * Math.sin((2 * Math.PI * 990 * i) / sr);
+    left[i] = vocal + wideInst;
+    right[i] = vocal - wideInst;
+  }
+
+  const res = separateStemArrays([left, right], sr, {
+    mode: 'auto',
+    isolationStrength: 0.85,
+    lowCutHz: 140,
+    highCutHz: 7000,
+    stereoPreservation: 0,
+  });
+
+  assert.equal(res.resolvedMode, 'stereo-mid-side');
+  assert.ok(res.vocalMetrics.rms > 0.15, 'vocal stem should retain center vocal energy');
+  assert.ok(res.accompanimentMetrics.rms > 0.15, 'accompaniment stem should retain side energy');
+
+  // Verify null-sum reconstruction (vocals + accompaniment === original)
+  let maxErr = 0;
+  for (let i = 2048; i < len - 2048; i++) {
+    const errL = Math.abs(res.vocals[0][i] + res.accompaniment[0][i] - left[i]);
+    const errR = Math.abs(res.vocals[1][i] + res.accompaniment[1][i] - right[i]);
+    if (errL > maxErr) maxErr = errL;
+    if (errR > maxErr) maxErr = errR;
+  }
+  assert.ok(maxErr < 1e-5, `expected near-zero reconstruction error, got ${maxErr}`);
+
+  // Confirm vocal stem strongly attenuates the side (L-R) component relative to mid (L+R)
+  let vocSideSq = 0;
+  let vocMidSq = 0;
+  for (let i = 2048; i < len - 2048; i++) {
+    const m = 0.5 * (res.vocals[0][i] + res.vocals[1][i]);
+    const s = 0.5 * (res.vocals[0][i] - res.vocals[1][i]);
+    vocMidSq += m * m;
+    vocSideSq += s * s;
+  }
+  assert.ok(vocMidSq > vocSideSq * 20, 'vocal stem should strongly suppress wide stereo component');
+});
+
+test('stem separator mono spectral mode isolates vocal band from sub-bass', () => {
+  const sr = 16000;
+  const len = sr;
+  const mono = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    const subBass = 0.4 * Math.sin((2 * Math.PI * 65 * i) / sr);
+    const vocal = 0.4 * Math.sin((2 * Math.PI * 520 * i) / sr);
+    mono[i] = subBass + vocal;
+  }
+
+  const res = separateStemArrays([mono], sr, {
+    mode: 'auto',
+    isolationStrength: 0.78,
+    lowCutHz: 180,
+    highCutHz: 6000,
+  });
+
+  assert.equal(res.resolvedMode, 'spectral-band');
+  assert.equal(res.vocals.length, 1);
+  assert.ok(res.vocalMetrics.rms > 0.12);
+  assert.ok(res.accompanimentMetrics.rms > 0.12);
+
+  // Measure sub-bass (65 Hz) vs vocal (520 Hz) DFT correlation on vocal stem
+  const start = 4096;
+  const n = 4096;
+  const toneMag = (buf: Float32Array, hz: number) => {
+    let re = 0;
+    let im = 0;
+    for (let i = 0; i < n; i++) {
+      const ang = (2 * Math.PI * hz * (start + i)) / sr;
+      re += buf[start + i] * Math.cos(ang);
+      im -= buf[start + i] * Math.sin(ang);
+    }
+    return Math.hypot(re, im) / n;
+  };
+  const vocBass = toneMag(res.vocals[0], 65);
+  const vocTone = toneMag(res.vocals[0], 520);
+  const accBass = toneMag(res.accompaniment[0], 65);
+  assert.ok(vocTone > vocBass * 5, 'vocal stem should suppress sub-bass energy');
+  assert.ok(accBass > vocBass * 5, 'accompaniment stem should retain sub-bass energy');
+
+  const peaks = extractPeaksFromChannels(res.vocals, 40);
+  assert.equal(peaks.length, 40);
+  assert.ok(peaks.every((p) => p >= 0 && p <= 1));
+});
+
+import {
+  deleteByokKeyEntry,
+  extractJsonFromText,
+  getByokKeyEntry,
+  isByokProviderId,
+  maskApiKey,
+  normalizeByokModels,
+  serializeVaultStatus,
+  setByokKeyEntry,
+} from '../server/byok.ts';
+
+test('BYOK provider allowlist and API key masking enforce safe boundaries', () => {
+  assert.equal(isByokProviderId('openai'), true);
+  assert.equal(isByokProviderId('anthropic'), true);
+  assert.equal(isByokProviderId('openrouter'), true);
+  assert.equal(isByokProviderId('http://127.0.0.1:8080'), false);
+  assert.equal(isByokProviderId('__proto__'), false);
+
+  const masked = maskApiKey('sk-proj-1234567890abcdef');
+  assert.ok(!masked.includes('1234567890'));
+  assert.ok(masked.endsWith('cdef'));
+});
+
+test('BYOK session vault stores keys in memory and never exposes raw keys in serialized status', () => {
+  const { sessionId } = setByokKeyEntry(null, 'openai', 'sk-test-secret-9988', [
+    { id: 'gpt-4o-mini', name: 'gpt-4o-mini', providerId: 'openai' },
+  ]);
+  assert.equal(getByokKeyEntry(sessionId, 'openai')?.apiKey, 'sk-test-secret-9988');
+
+  const safeStatus = serializeVaultStatus(sessionId);
+  const serialized = JSON.stringify(safeStatus);
+  assert.ok(!serialized.includes('sk-test-secret-9988'), 'raw key must never appear in status payload');
+  assert.equal(safeStatus.connections.length, 1);
+  assert.equal(safeStatus.connections[0].modelCount, 1);
+
+  assert.equal(deleteByokKeyEntry(sessionId, 'openai'), true);
+  assert.equal(getByokKeyEntry(sessionId, 'openai'), null);
+  deleteByokKeyEntry(sessionId);
+});
+
+test('BYOK model normalizer handles OpenAI and Gemini catalogs and strips non-chat models', () => {
+  const openaiModels = normalizeByokModels('openai', {
+    data: [
+      { id: 'gpt-4o-mini' },
+      { id: 'text-embedding-3-small' },
+      { id: 'whisper-1' },
+      { id: 'o4-mini' },
+    ],
+  });
+  assert.deepEqual(openaiModels.map((m) => m.id), ['gpt-4o-mini', 'o4-mini']);
+
+  const geminiModels = normalizeByokModels('gemini', {
+    models: [
+      { name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/text-embedding-004', displayName: 'Embed', supportedGenerationMethods: ['embedContent'] },
+    ],
+  });
+  assert.equal(geminiModels.length, 1);
+  assert.equal(geminiModels[0].id, 'gemini-2.5-flash');
+});
+
+test('extractJsonFromText parses raw JSON and fenced markdown JSON blocks', () => {
+  assert.deepEqual(extractJsonFromText('{"ok":true}'), { ok: true });
+  assert.deepEqual(extractJsonFromText('Here is the result:\n```json\n{"fullLine":"hi","syllables":["hi"]}\n```'), {
+    fullLine: 'hi',
+    syllables: ['hi'],
+  });
+});
+
+import {
+  buildLinuxAceMusicWindowCommand,
+  sanitizeAceMusicPageUrl,
+} from '../src/utils/acemusicUrl.ts';
+
+test('sanitizeAceMusicPageUrl allows only HTTPS acemusic.ai URLs', () => {
+  assert.equal(sanitizeAceMusicPageUrl('https://acemusic.ai/create/'), 'https://acemusic.ai/create/');
+  assert.equal(sanitizeAceMusicPageUrl('/signup/?next=%2Fcreate%2F'), 'https://acemusic.ai/signup/?next=%2Fcreate%2F');
+  assert.equal(sanitizeAceMusicPageUrl('acemusic.ai/create/'), 'https://acemusic.ai/create/');
+  assert.equal(sanitizeAceMusicPageUrl('https://app.acemusic.ai/studio'), 'https://app.acemusic.ai/studio');
+  assert.equal(sanitizeAceMusicPageUrl('http://acemusic.ai/create/'), null);
+  assert.equal(sanitizeAceMusicPageUrl('javascript:alert(1)'), null);
+  assert.equal(sanitizeAceMusicPageUrl('https://evil.example.com/acemusic.ai'), null);
+  assert.equal(sanitizeAceMusicPageUrl('https://acemusic.ai@evil.example.com/'), null);
+
+  assert.equal(
+    buildLinuxAceMusicWindowCommand('https://evil.example.com/'),
+    'google-chrome --app="https://acemusic.ai/create/" --class=acemusic-window'
+  );
+});
+
+import {
+  clampLocalSettings,
+  extractAudioUrlFromResponse,
+  inferProviderLabelFromUrl,
+  normalizeDiscoveredModels,
+  parseStudioSyncState,
+  sanitizeEndpointUrl,
+} from '../src/types/studioSync.ts';
+
+test('Studio Sync URL sanitizer allows http/https endpoints and blocks unsafe schemes/credentials', () => {
+  assert.equal(sanitizeEndpointUrl('http://localhost:11434/'), 'http://localhost:11434');
+  assert.equal(sanitizeEndpointUrl('https://api.example.com/v1/'), 'https://api.example.com/v1');
+  assert.equal(sanitizeEndpointUrl('javascript:alert(1)'), null);
+  assert.equal(sanitizeEndpointUrl('file:///etc/passwd'), null);
+  assert.equal(sanitizeEndpointUrl('https://user:pass@api.example.com/v1'), null);
+});
+
+test('Studio Sync provider label inference and local settings clamping work accurately', () => {
+  assert.equal(inferProviderLabelFromUrl('https://api.openai.com/v1'), 'OpenAI');
+  assert.equal(inferProviderLabelFromUrl('https://openrouter.ai/api/v1'), 'OpenRouter');
+  assert.equal(inferProviderLabelFromUrl('https://api.groq.com/openai/v1'), 'Groq');
+  assert.equal(inferProviderLabelFromUrl('https://api.myhost.example/v1'), 'myhost.example');
+
+  const clamped = clampLocalSettings({
+    temperature: 5,
+    topP: 0,
+    topK: 999,
+    maxTokens: 10,
+    repeatPenalty: 0.2,
+    contextWindow: 128,
+    inferenceSteps: 200,
+    guidanceScale: 25,
+    shift: 0.1,
+    seed: 42.6,
+  });
+  assert.deepEqual(clamped, {
+    temperature: 2,
+    topP: 0.05,
+    topK: 200,
+    maxTokens: 64,
+    repeatPenalty: 0.8,
+    contextWindow: 512,
+    inferenceSteps: 120,
+    guidanceScale: 15,
+    shift: 0.5,
+    seed: 43,
+  });
+});
+
+test('Studio Sync model discovery parser handles Ollama and OpenAI-compatible responses', () => {
+  const ollama = normalizeDiscoveredModels('ollama', {
+    models: [{ name: 'llama3.2:latest' }, { model: 'qwen2.5:14b' }],
+  });
+  assert.deepEqual(ollama.map((m) => m.id), ['llama3.2:latest', 'qwen2.5:14b']);
+
+  const openai = normalizeDiscoveredModels('openai-compat', {
+    data: [{ id: 'mistral-small' }, { id: 'mistral-small' }, 'gemma-2-9b'],
+  });
+  assert.deepEqual(openai.map((m) => m.id), ['mistral-small', 'gemma-2-9b']);
+});
+
+test('Studio Sync state parser strips any injected API keys, migrates custom-api, and enforces valid capabilities', () => {
+  const parsed = parseStudioSyncState({
+    byokProviders: [
+      {
+        id: 'p1',
+        baseUrl: 'https://openrouter.ai/api/v1/',
+        protocol: 'openai-compat',
+        apiKey: 'provider-secret-should-be-stripped',
+        models: [{ id: 'openai/gpt-4o-mini', name: 'GPT-4o Mini' }],
+      },
+    ],
+    models: [
+      {
+        id: 'm1',
+        name: 'Local Llama',
+        modelId: 'llama3.2',
+        source: 'local',
+        protocol: 'ollama',
+        endpointUrl: 'http://localhost:11434/',
+        capabilities: ['lyrics', 'style', 'invalid-cap'],
+        settings: { temperature: 1.2, topP: 0.85 },
+        apiKey: 'should-be-stripped',
+        token: 'should-also-be-stripped',
+      },
+      {
+        id: 'm2',
+        name: 'Legacy Custom',
+        modelId: 'gpt-4o-mini',
+        source: 'custom-api',
+        protocol: 'openai-compat',
+        endpointUrl: 'https://api.openai.com/v1',
+        capabilities: ['style'],
+      },
+      {
+        id: 'bad-empty-caps',
+        name: 'Invalid',
+        modelId: 'x',
+        source: 'local',
+        protocol: 'ollama',
+        capabilities: [],
+      },
+    ],
+    durationSeconds: 999,
+  });
+
+  assert.equal(parsed.byokProviders.length, 1);
+  assert.equal(parsed.byokProviders[0].label, 'OpenRouter');
+  assert.equal(parsed.byokProviders[0].baseUrl, 'https://openrouter.ai/api/v1');
+
+  assert.equal(parsed.models.length, 2);
+  assert.deepEqual(parsed.models[0].capabilities, ['lyrics', 'style']);
+  assert.equal(parsed.models[0].endpointUrl, 'http://localhost:11434');
+  assert.equal(parsed.models[0].settings?.temperature, 1.2);
+  assert.equal(parsed.models[1].source, 'byok');
+  assert.equal(parsed.durationSeconds, 240);
+  const serialized = JSON.stringify(parsed);
+  assert.ok(!serialized.includes('should-be-stripped'));
+  assert.ok(!serialized.includes('should-also-be-stripped'));
+  assert.ok(!serialized.includes('provider-secret-should-be-stripped'));
+});
+
+test('extractAudioUrlFromResponse resolves absolute and relative audio URLs', () => {
+  assert.equal(
+    extractAudioUrlFromResponse({ output_url: '/files/song.wav' }, 'http://localhost:8001/v1'),
+    'http://localhost:8001/files/song.wav'
+  );
+  assert.equal(
+    extractAudioUrlFromResponse({ data: { files: [{ url: 'https://cdn.example.com/a.flac' }] } }, 'http://localhost:8001'),
+    'https://cdn.example.com/a.flac'
+  );
+});
+
+import {
+  analyzeLyrics,
+  countLineSyllables,
+  countSyllables,
+  exploreWordplayOffline,
+  findRhymes,
+  formatDurationCompact,
+} from '../src/utils/lyricToolkit.ts';
+
+test('lyricToolkit counts syllables accurately for common lyric vocabulary', () => {
+  assert.equal(countSyllables('night'), 1);
+  assert.equal(countSyllables('tonight'), 2);
+  assert.equal(countSyllables('fire'), 2);
+  assert.equal(countSyllables('forever'), 3);
+  assert.equal(countSyllables('beautiful'), 3);
+  assert.equal(countSyllables('memory'), 3);
+  assert.equal(countLineSyllables('Neon lights are burning bright'), 7);
+});
+
+test('lyricToolkit detects rhyme schemes, hooks, clichés, and internal rhymes', () => {
+  const sample = `[Verse]
+City streets glow under night
+Broken heart still fights the light
+We keep running through the rain
+Dancing loud to mask the pain
+
+[Chorus]
+Hold me close until the dawn
+Hold me close until the dawn`;
+
+  const report = analyzeLyrics(sample, 110);
+  assert.equal(report.sections.length, 2);
+  assert.equal(report.sections[0].rhymeScheme, 'AABB');
+  assert.equal(report.sections[1].rhymeScheme, 'AA');
+  assert.equal(report.hookLine, 'Hold me close until the dawn');
+  assert.equal(report.hookRepeats, 2);
+  assert.ok(report.clicheHits.some((c) => c.phrase === 'broken heart'));
+  assert.equal(report.totalLines, 6);
+  assert.equal(formatDurationCompact(report.estimatedDurationSec).includes(':'), true);
+});
+
+test('lyricToolkit findRhymes and exploreWordplayOffline return structured matches', () => {
+  const rhymes = findRhymes('night');
+  assert.ok(rhymes.perfect.some((m) => m.word === 'light'));
+  assert.ok(rhymes.multisyllable.length > 0);
+  assert.ok(rhymes.slant.length > 0);
+
+  const wp = exploreWordplayOffline('rain');
+  assert.ok(wp.synonyms.includes('downpour'));
+  assert.ok(wp.imageryPrompts.length >= 2);
+  assert.ok(wp.alliteration.length > 0);
+});
+
+test('parseStudioSyncState keeps lyricSnapshots sanitized and capped', () => {
+  const parsed = parseStudioSyncState({
+    lyricSnapshots: [
+      { id: 's1', label: 'Draft 1', lyrics: '[Verse]\nHello night', createdAt: 123, apiKey: 'secret-drop' },
+      { id: 's2', label: 'Empty', lyrics: '   ', createdAt: 456 },
+    ],
+  });
+  assert.equal(parsed.lyricSnapshots.length, 1);
+  assert.equal(parsed.lyricSnapshots[0].label, 'Draft 1');
+  assert.ok(!JSON.stringify(parsed).includes('secret-drop'));
+});
+
+test('canDeleteLegacyKey unlocks strictly after full library bundle export, never single .aceproj', () => {
+  const singleOnly = {
+    ...DEFAULT_LIBRARY_META,
+    legacyKeyStatus: 'present-read-only' as const,
+    lastSingleProjectExportAt: '2026-12-24T00:00:00.000Z',
+  };
+  assert.equal(canDeleteLegacyKey(singleOnly), false);
+
+  const fullExported = {
+    ...singleOnly,
+    lastFullLibraryExportAt: '2026-12-24T01:00:00.000Z',
+  };
+  assert.equal(canDeleteLegacyKey(fullExported), true);
+
+  const alreadyDeleted = { ...fullExported, legacyKeyStatus: 'deleted' as const };
+  assert.equal(canDeleteLegacyKey(alreadyDeleted), false);
+});
+
+test('precomputed preview & missing audio detection inspect clip.audioId without mutating StudioProject', () => {
+  const demo = createDemoProject();
+  demo.tracks.push({
+    ...demo.tracks[0],
+    id: 'trk-aud-1',
+    name: 'Imported Stem',
+    kind: 'audio',
+    clips: [
+      {
+        ...demo.tracks[0].clips[0],
+        id: 'clip-aud-1',
+        trackId: 'trk-aud-1',
+        name: 'stem.wav',
+        audioId: 'missing-blob-id',
+        audioFileName: 'stem.wav',
+      },
+    ],
+  });
+
+  const beforeSnap = JSON.stringify(demo);
+  const missing = getMissingAudioClips(demo, new Set(['other-id']));
+  assert.equal(missing.length, 1);
+  assert.equal(missing[0].audioId, 'missing-blob-id');
+
+  const previewMissing = computeProjectPreview(demo, new Set());
+  assert.equal(previewMissing.audioClipCount, 1);
+  assert.equal(previewMissing.missingAudioCount, 1);
+  assert.ok(previewMissing.lanes.length > 0);
+
+  const previewPresent = computeProjectPreview(demo, new Set(['missing-blob-id']));
+  assert.equal(previewPresent.missingAudioCount, 0);
+  assert.equal(JSON.stringify(demo), beforeSnap);
+});
+
+test('Trash lifecycle sets 30-day purge window and restores cleanly', () => {
+  const demo = createDemoProject();
+  const env = wrapProjectEnvelope(demo, { status: 'in-progress' });
+  const now = Date.parse('2026-12-01T00:00:00.000Z');
+  const trashed = trashEnvelope(env, now);
+
+  assert.equal(daysUntilPurge(trashed.purgeAt, now), TRASH_RETENTION_DAYS);
+  assert.equal(isPurgeDue(trashed.purgeAt, now + 5 * 86_400_000), false);
+  assert.equal(isPurgeDue(trashed.purgeAt, now + 31 * 86_400_000), true);
+
+  const restored = restoreEnvelopeFromTrash(trashed);
+  assert.equal(restored.deletedAt, undefined);
+  assert.equal(restored.purgeAt, undefined);
+  assert.equal(restored.checksum, computeProjectChecksum(restored.project));
+});
+
+test('computeVirtualWindow bounds visible slice cleanly for 500+ projects', () => {
+  const top = computeVirtualWindow(500, 460, 0, 76, 4);
+  assert.equal(top.startIndex, 0);
+  assert.ok(top.endIndex <= 14);
+  assert.equal(top.totalHeight, 500 * 76);
+
+  const mid = computeVirtualWindow(500, 460, 15200, 76, 4);
+  assert.ok(mid.startIndex >= 190 && mid.startIndex <= 200);
+  assert.ok(mid.endIndex - mid.startIndex <= 20);
+  assert.equal(mid.offsetTop, mid.startIndex * 76);
+});
+
+test('filterAndSortEnvelopes separates archived/trash, honors pins, and searches tracks', () => {
+  const a = wrapProjectEnvelope({ ...createDemoProject(), id: 'a', name: 'Midnight Echo', bpm: 95 }, { status: 'draft', updatedAt: '2026-12-02T00:00:00Z' });
+  const b = wrapProjectEnvelope({ ...createDemoProject(), id: 'b', name: 'Sunburst', bpm: 130 }, { status: 'ready', pinned: true, updatedAt: '2026-12-01T00:00:00Z' });
+  const c = wrapProjectEnvelope({ ...createDemoProject(), id: 'c', name: 'Old Take', bpm: 80 }, { status: 'archived', updatedAt: '2026-12-03T00:00:00Z' });
+  const t = trashEnvelope(wrapProjectEnvelope({ ...createDemoProject(), id: 't', name: 'Scrapped' }, { status: 'draft' }));
+
+  const active = filterAndSortEnvelopes([a, b, c], [t], { query: '', statusFilter: 'all', sortBy: 'updatedAt' });
+  assert.deepEqual(active.map((e) => e.id), ['b', 'a']);
+
+  const archived = filterAndSortEnvelopes([a, b, c], [t], { query: '', statusFilter: 'archived', sortBy: 'updatedAt' });
+  assert.deepEqual(archived.map((e) => e.id), ['c']);
+
+  const trashed = filterAndSortEnvelopes([a, b, c], [t], { query: '', statusFilter: 'trash', sortBy: 'updatedAt' });
+  assert.deepEqual(trashed.map((e) => e.id), ['t']);
+});
+
+test('compareSyncManifests classifies synced, newer, and conflicting projects', () => {
+  const base = createDemoProject();
+  const syncedLoc = wrapProjectEnvelope({ ...base, id: 'p1', name: 'Synced' }, { updatedAt: '2026-12-01T10:00:00Z' });
+  const conflictLoc = wrapProjectEnvelope({ ...base, id: 'p2', name: 'Local Edit', bpm: 118 }, { updatedAt: '2026-12-02T10:00:00Z' });
+  const conflictRem = wrapProjectEnvelope({ ...base, id: 'p2', name: 'Remote Edit', bpm: 124 }, { updatedAt: '2026-12-02T11:00:00Z' });
+  const onlyRem = wrapProjectEnvelope({ ...base, id: 'p3', name: 'Cloud New' }, { updatedAt: '2026-12-02T09:00:00Z' });
+
+  const diffs = compareSyncManifests([syncedLoc, conflictLoc], [syncedLoc, conflictRem, onlyRem], '2026-12-01T12:00:00Z');
+  const map = new Map(diffs.map((d) => [d.projectId, d.state]));
+  assert.equal(map.get('p1'), 'synced');
+  assert.equal(map.get('p2'), 'conflict');
+  assert.equal(map.get('p3'), 'remote-only');
+});
+
+test('createSongProject runs deterministically with no model configured', async () => {
+  const simple = await createSongProject({
+    mode: 'idea-simple',
+    prompt: 'midnight synthwave drive through rain',
+    defaultBpm: 112,
+    defaultKey: 'A minor',
+  });
+  assert.equal(simple.usedAiModel, false);
+  assert.equal(simple.creationMode, 'deterministic-no-model');
+  assert.equal(simple.targetView, 'write');
+  assert.ok(simple.lyricsDraft.includes('[Verse 1]'));
+  assert.ok(simple.project.tracks.length >= 2);
+  assert.equal(simple.project.bpm, 118);
+
+  const custom = await createSongProject({
+    mode: 'idea-custom',
+    title: 'Neon Harbour',
+    lyrics: '[Chorus]\nLights on the water tonight',
+    bpm: 100,
+    keySignature: 'F major',
+  });
+  assert.equal(custom.lyricsDraft, '[Chorus]\nLights on the water tonight');
+  assert.equal(custom.project.name, 'Neon Harbour');
+  assert.equal(custom.project.bpm, 100);
+  assert.equal(custom.project.keySignature, 'F major');
+
+  const inst = await createSongProject({
+    mode: 'idea-simple',
+    prompt: 'lo-fi beat',
+    instrumental: true,
+  });
+  assert.equal(inst.targetView, 'studio');
+  assert.ok(inst.project.tracks.every((tr) => tr.kind !== 'vocal'));
+});
+

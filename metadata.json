@@ -1,0 +1,6 @@
+{
+  "name": "AIO Studio",
+  "description": "Linux-compatible AI singing and music workstation with piano roll, vocal formant synthesis, pitch curve editing, VoiceMix blending, MIDI and WAV export, and installable offline desktop PWA support.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
