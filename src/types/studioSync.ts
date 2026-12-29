@@ -183,7 +183,6 @@ export function inferProviderLabelFromUrl(baseUrl: string): string {
     if (host.includes('fireworks.ai')) return 'Fireworks';
     if (host.includes('perplexity.ai')) return 'Perplexity';
     if (host.includes('acedata.cloud')) return 'Ace Data Cloud';
-    if (host.includes('acemusic.ai')) return 'ACE Music';
     if (host.includes('googleapis.com')) return 'Google Gemini';
     return host.replace(/^api\./, '');
   } catch {

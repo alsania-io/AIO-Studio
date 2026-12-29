@@ -141,136 +141,6 @@ test('SMF Type 1 MIDI export and import round-trip preserves notes and BPM', () 
 });
 
 import {
-  ACE_STEP_XL_MODELS,
-  buildAceStepPayload,
-  createAceMusicSession,
-  deleteAceMusicSession,
-  extractBearerToken,
-  getAceMusicSession,
-  isAceStepXlTurbo,
-  isAllowedAudioUrl,
-  normalizeModelsResponse,
-  normalizeTaskResult,
-} from '../server/acemusic.ts';
-
-test('acemusic audio URL allowlist blocks SSRF, HTTP, and private hosts', () => {
-  assert.equal(isAllowedAudioUrl('https://cdn.acemusic.ai/outputs/song.mp3'), true);
-  assert.equal(isAllowedAudioUrl('https://api.acedata.cloud/files/track.wav'), true);
-  assert.equal(isAllowedAudioUrl('http://cdn.acemusic.ai/outputs/song.mp3'), false);
-  assert.equal(isAllowedAudioUrl('https://127.0.0.1/secret'), false);
-  assert.equal(isAllowedAudioUrl('https://169.254.169.254/latest/meta-data'), false);
-  assert.equal(isAllowedAudioUrl('https://evil.example.com/acemusic.ai.mp3'), false);
-});
-
-test('acemusic model and task normalizers parse common response shapes', () => {
-  const models = normalizeModelsResponse({
-    data: [{ id: 'acemusic/acestep-v1.5-turbo', name: 'ACE-Step 1.5 Turbo' }, 'acemusic-v1.1'],
-  });
-  assert.equal(models.length, 2);
-  assert.equal(models[0].id, 'acemusic/acestep-v1.5-turbo');
-  assert.equal(models[1].id, 'acemusic-v1.1');
-
-  const task = normalizeTaskResult('job-1', {
-    data: [{ status: 1, result: JSON.stringify([{ file: 'https://cdn.acemusic.ai/out.wav' }]) }],
-  });
-  assert.equal(task.status, 'succeeded');
-  assert.deepEqual(task.audioUrls, ['https://cdn.acemusic.ai/out.wav']);
-});
-
-test('acemusic session store creates, resolves, and deletes opaque bearer sessions', () => {
-  const { sessionId } = createAceMusicSession('test-secret-token', 'acemusic', 'https://api.acemusic.ai');
-  assert.equal(extractBearerToken(`Bearer ${sessionId}`), sessionId);
-  assert.equal(getAceMusicSession(sessionId)?.token, 'test-secret-token');
-  assert.equal(deleteAceMusicSession(sessionId), true);
-  assert.equal(getAceMusicSession(sessionId), null);
-});
-
-test('ACE-Step v1.5 XL catalog exposes turbo, sft, and base checkpoints with proper defaults', () => {
-  const ids = ACE_STEP_XL_MODELS.map((m) => m.id);
-  assert.deepEqual(ids, ['acestep-v15-xl-turbo', 'acestep-v15-xl-sft', 'acestep-v15-xl-base']);
-
-  const turbo = ACE_STEP_XL_MODELS[0];
-  assert.equal(turbo.defaultSteps, 8);
-  assert.equal(turbo.defaultGuidanceScale, 1.0);
-  assert.equal(turbo.supportsCfg, false);
-  assert.equal(isAceStepXlTurbo(turbo.id), true);
-
-  const base = ACE_STEP_XL_MODELS[2];
-  assert.equal(base.defaultSteps, 50);
-  assert.equal(base.supportsCfg, true);
-  assert.ok(base.supportedTasks?.includes('cover'));
-  assert.ok(base.supportedTasks?.includes('repaint'));
-  assert.ok(base.supportedTasks?.includes('extract'));
-  assert.equal(isAceStepXlTurbo(base.id), false);
-});
-
-test('buildAceStepPayload locks Turbo CFG to 1.0, clamps bounds, and supports instrumental mode', () => {
-  const turboPayload = buildAceStepPayload({
-    model: 'acestep-v15-xl-turbo',
-    prompt: 'warm synthwave lead',
-    lyrics: 'ignored lyrics',
-    instrumental: true,
-    bpm: 300,
-    keySignature: 'C minor',
-    durationSeconds: 500,
-    language: 'en',
-    inferenceSteps: 8,
-    guidanceScale: 9.5,
-    shift: 12,
-    seed: 42,
-    thinking: false,
-    audioFormat: 'flac',
-  });
-  assert.equal(turboPayload.guidance_scale, 1.0);
-  assert.equal(turboPayload.lyrics, '[Instrumental]');
-  assert.equal(turboPayload.bpm, 220);
-  assert.equal(turboPayload.audio_duration, 240);
-  assert.equal(turboPayload.shift, 8);
-  assert.equal(turboPayload.caption, 'warm synthwave lead');
-  assert.equal(turboPayload.prompt, 'warm synthwave lead');
-  assert.equal(turboPayload.audio_format, 'flac');
-  assert.equal(turboPayload.thinking, false);
-
-  const sftPayload = buildAceStepPayload({
-    model: 'acestep-v15-xl-sft',
-    prompt: 'acoustic ballad',
-    lyrics: 'quiet rain',
-    bpm: 78,
-    keySignature: 'G major',
-    durationSeconds: 60,
-    language: 'en',
-    taskType: 'text2music',
-    inferenceSteps: 50,
-    guidanceScale: 7.5,
-  });
-  assert.equal(sftPayload.guidance_scale, 7.5);
-  assert.equal(sftPayload.inference_steps, 50);
-  assert.equal(sftPayload.thinking, true);
-});
-
-test('normalizeTaskResult parses /v1/jobs output_url and files[] envelopes', () => {
-  const job1 = normalizeTaskResult('xl-1', {
-    status: 'completed',
-    output_url: 'https://cdn.acemusic.ai/xl/out1.wav',
-  });
-  assert.equal(job1.status, 'succeeded');
-  assert.deepEqual(job1.audioUrls, ['https://cdn.acemusic.ai/xl/out1.wav']);
-
-  const job2 = normalizeTaskResult('xl-2', {
-    data: {
-      status: 'done',
-      files: [{ url: 'https://cdn.acedata.cloud/xl/out2.flac' }],
-    },
-  });
-  assert.equal(job2.status, 'succeeded');
-  assert.deepEqual(job2.audioUrls, ['https://cdn.acedata.cloud/xl/out2.flac']);
-
-  const job3 = normalizeTaskResult('xl-3', { status: 'cancelled', message: 'User aborted' });
-  assert.equal(job3.status, 'failed');
-  assert.equal(job3.error, 'User aborted');
-});
-
-import {
   extractPeaksFromChannels,
   measureStereoWidth,
   separateStemArrays,
@@ -451,27 +321,6 @@ test('extractJsonFromText parses raw JSON and fenced markdown JSON blocks', () =
     fullLine: 'hi',
     syllables: ['hi'],
   });
-});
-
-import {
-  buildLinuxAceMusicWindowCommand,
-  sanitizeAceMusicPageUrl,
-} from '../src/utils/acemusicUrl.ts';
-
-test('sanitizeAceMusicPageUrl allows only HTTPS acemusic.ai URLs', () => {
-  assert.equal(sanitizeAceMusicPageUrl('https://acemusic.ai/create/'), 'https://acemusic.ai/create/');
-  assert.equal(sanitizeAceMusicPageUrl('/signup/?next=%2Fcreate%2F'), 'https://acemusic.ai/signup/?next=%2Fcreate%2F');
-  assert.equal(sanitizeAceMusicPageUrl('acemusic.ai/create/'), 'https://acemusic.ai/create/');
-  assert.equal(sanitizeAceMusicPageUrl('https://app.acemusic.ai/studio'), 'https://app.acemusic.ai/studio');
-  assert.equal(sanitizeAceMusicPageUrl('http://acemusic.ai/create/'), null);
-  assert.equal(sanitizeAceMusicPageUrl('javascript:alert(1)'), null);
-  assert.equal(sanitizeAceMusicPageUrl('https://evil.example.com/acemusic.ai'), null);
-  assert.equal(sanitizeAceMusicPageUrl('https://acemusic.ai@evil.example.com/'), null);
-
-  assert.equal(
-    buildLinuxAceMusicWindowCommand('https://evil.example.com/'),
-    'google-chrome --app="https://acemusic.ai/create/" --class=acemusic-window'
-  );
 });
 
 import {
@@ -868,9 +717,9 @@ test('Secret Store rejects wrong passphrase and tampered ciphertext', async () =
 
 test('Secret Store generates a fresh random IV on every write', async () => {
   const { entries } = upsertSecretEntry([], {
-    name: 'ACE Music',
-    kind: 'acemusic',
-    value: 'ace-token-99999999',
+    name: 'Studio Audio Key',
+    kind: 'custom',
+    value: 'studio-token-99999999',
   });
   const created = await createEncryptedVault('fresh-iv-passphrase', entries, {
     iterations: MIN_PBKDF2_ITERATIONS,
@@ -1448,7 +1297,7 @@ test('Music Auto-Route maps audio task capabilities and ranks ACE-Step candidate
       modelId: 'acestep-v15-xl-base',
       source: 'byok',
       protocol: 'acestep-api',
-      endpointUrl: 'https://api.acemusic.ai',
+      endpointUrl: 'https://music-gpu.example.com',
       requiresToken: true,
       capabilities: ['music'],
       inputModalities: ['text', 'audio'],
@@ -1474,7 +1323,7 @@ test('Music Auto-Route maps audio task capabilities and ranks ACE-Step candidate
       modelId: 'acestep-v15-xl-turbo',
       source: 'byok',
       protocol: 'acestep-api',
-      endpointUrl: 'https://api.acemusic.ai',
+      endpointUrl: 'https://music-gpu.example.com',
       requiresToken: true,
       capabilities: ['music'],
       inputModalities: ['text'],

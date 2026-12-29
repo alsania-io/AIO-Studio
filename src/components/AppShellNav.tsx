@@ -2,7 +2,6 @@ import React from 'react';
 import {
   AudioLines,
   FolderKanban,
-  Globe,
   Home,
   PanelLeftClose,
   PanelLeftOpen,
@@ -39,12 +38,11 @@ const PRIMARY_ITEMS: Array<{
 ];
 
 const UTILITY_ITEMS: Array<{
-  id: 'acemusic' | 'settings';
+  id: 'settings';
   label: string;
   title: string;
   icon: React.FC<{ className?: string }>;
 }> = [
-  { id: 'acemusic', label: 'acemusic.ai', title: 'acemusic.ai — Online generator window', icon: Globe },
   { id: 'settings', label: 'Settings', title: 'Settings — Models, workspace & backups', icon: Settings },
 ];
 

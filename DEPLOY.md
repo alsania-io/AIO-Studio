@@ -20,7 +20,7 @@ For **Sign in with Google** and **Google Picker** to work on a custom domain, ma
 
 ## 3. Server-Side API Routes (`/api/*`)
 
-Firebase Hosting serves the static client app, IndexedDB library, local Web Audio engine, and direct browser-side **Google Picker / Google Drive** flows. The Node/Express proxy routes (`/api/*` for server-side Gemini, BYOK proxy, and ACE Music proxy) require a Node host (such as the **Publish** button in AI Studio or Google Cloud Run).
+Firebase Hosting serves the static client app, IndexedDB library, local Web Audio engine, and direct browser-side **Google Picker / Google Drive** flows. The Node/Express proxy routes (`/api/*` for server-side Gemini and BYOK proxy) require a Node host (such as the **Publish** button in AI Studio or Google Cloud Run).
 
 To run the full-stack server locally or on a container host:
 

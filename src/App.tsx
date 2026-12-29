@@ -29,8 +29,6 @@ import { ClipEditor } from './components/ClipEditor';
 import { InspectorPanel, InspectorTab } from './components/InspectorPanel';
 import { ComposeModal } from './components/ComposeModal';
 import { LinuxDesktopModal } from './components/LinuxDesktopModal';
-import { AceMusicModal, AceMusicStatusState } from './components/AceMusicModal';
-import { AceMusicPage } from './components/AceMusicPage';
 import { StudioSyncPage } from './components/StudioSyncPage';
 import { StemCommitPayload, StemSeparatorModal } from './components/StemSeparatorModal';
 import { SettingsPage } from './components/SettingsPage';
@@ -199,7 +197,6 @@ export default function App() {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('voices');
   const [composeOpen, setComposeOpen] = useState(false);
   const [linuxModalOpen, setLinuxModalOpen] = useState(false);
-  const [aceMusicOpen, setAceMusicOpen] = useState(false);
   const [activeView, setActiveView] = useState<AppView>(() => loadPreferences().startupView);
   const [tabletDrawerOpen, setTabletDrawerOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
@@ -208,14 +205,6 @@ export default function App() {
   const [syncRuntimeTokens, setSyncRuntimeTokens] = useState<Record<string, string>>({});
   const [stemModalOpen, setStemModalOpen] = useState(false);
   const [stemTargetTrackId, setStemTargetTrackId] = useState<string | null>(null);
-  const [aceSessionId, setAceSessionId] = useState<string | null>(null);
-  const [aceMusicStatus, setAceMusicStatus] = useState<AceMusicStatusState>({
-    connected: false,
-    source: 'none',
-    providerId: 'acemusic',
-    baseUrl: 'https://api.acemusic.ai',
-    models: [],
-  });
   const [byokSessionId, setByokSessionId] = useState<string | null>(null);
   const [byokVault, setByokVault] = useState<ByokVaultState>({
     providers: [],
@@ -252,13 +241,9 @@ export default function App() {
   const [secretApplying, setSecretApplying] = useState(false);
   const secretVaultKeyRef = useRef<CryptoKey | null>(null);
   const byokSessionIdRef = useRef<string | null>(byokSessionId);
-  const aceSessionIdRef = useRef<string | null>(aceSessionId);
   useEffect(() => {
     byokSessionIdRef.current = byokSessionId;
   }, [byokSessionId]);
-  useEffect(() => {
-    aceSessionIdRef.current = aceSessionId;
-  }, [aceSessionId]);
 
   const [midiDevices, setMidiDevices] = useState<MidiDeviceSummary[]>([]);
   const [midiError, setMidiError] = useState<string | null>(null);
@@ -468,34 +453,6 @@ export default function App() {
             }
             continue;
           }
-
-          if (entry.kind === 'acemusic') {
-            try {
-              const res = await fetch('/api/acemusic/connect', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ token: entry.value }),
-              });
-              const data = await res.json();
-              if (!res.ok) {
-                failedCount += 1;
-                continue;
-              }
-              const nextAceSession = typeof data.sessionId === 'string' ? data.sessionId : null;
-              aceSessionIdRef.current = nextAceSession;
-              setAceSessionId(nextAceSession);
-              setAceMusicStatus({
-                connected: true,
-                source: 'session',
-                providerId: data.providerId || 'acemusic',
-                baseUrl: data.baseUrl || 'https://api.acemusic.ai',
-                models: Array.isArray(data.models) ? data.models : [],
-              });
-              appliedCount += 1;
-            } catch {
-              failedCount += 1;
-            }
-          }
         }
 
         if (Object.keys(runtimePatch).length > 0) {
@@ -545,29 +502,6 @@ export default function App() {
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currByok}` },
             body: JSON.stringify({}),
           }).catch(() => {});
-        }
-        const currAce = aceSessionIdRef.current;
-        if (currAce) {
-          aceSessionIdRef.current = null;
-          setAceSessionId(null);
-          void fetch('/api/acemusic/disconnect', {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${currAce}` },
-          })
-            .then(() => fetch('/api/acemusic/status'))
-            .then((res) => (res.ok ? res.json() : null))
-            .then((data) => {
-              if (!data) return;
-              setAceMusicStatus({
-                connected: Boolean(data.connected),
-                source: data.source || 'none',
-                providerId: data.providerId || 'acemusic',
-                baseUrl: data.baseUrl || 'https://api.acemusic.ai',
-                models: Array.isArray(data.models) ? data.models : [],
-                error: data.error,
-              });
-            })
-            .catch(() => {});
         }
       }
       notify(reason || (prefs.secretStoreClearOnLock ? 'Secret Store locked and session keys cleared.' : 'Secret Store locked.'));
@@ -812,29 +746,6 @@ export default function App() {
               body: JSON.stringify({}),
             }).catch(() => {});
           }
-          const currAce = aceSessionIdRef.current;
-          if (currAce) {
-            aceSessionIdRef.current = null;
-            setAceSessionId(null);
-            void fetch('/api/acemusic/disconnect', {
-              method: 'POST',
-              headers: { Authorization: `Bearer ${currAce}` },
-            })
-              .then(() => fetch('/api/acemusic/status'))
-              .then((res) => (res.ok ? res.json() : null))
-              .then((data) => {
-                if (!data) return;
-                setAceMusicStatus({
-                  connected: Boolean(data.connected),
-                  source: data.source || 'none',
-                  providerId: data.providerId || 'acemusic',
-                  baseUrl: data.baseUrl || 'https://api.acemusic.ai',
-                  models: Array.isArray(data.models) ? data.models : [],
-                  error: data.error,
-                });
-              })
-              .catch(() => {});
-          }
         }
         restoredParts.push(`encrypted Secret Store (${backup.data.secretStore.entryCount} key(s))`);
       }
@@ -918,48 +829,8 @@ export default function App() {
     };
   }, []);
 
-  // Check if ACEMUSIC_API_KEY is configured server-side
-  const refreshAceMusicStatus = useCallback(async (overrideSessionId?: string | null) => {
-    const activeId = overrideSessionId !== undefined ? overrideSessionId : aceSessionId;
-    try {
-      const res = await fetch('/api/acemusic/status', {
-        headers: activeId ? { Authorization: `Bearer ${activeId}` } : {},
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      setAceMusicStatus({
-        connected: Boolean(data.connected),
-        source: data.source || 'none',
-        providerId: data.providerId || 'acemusic',
-        baseUrl: data.baseUrl || 'https://api.acemusic.ai',
-        models: Array.isArray(data.models) ? data.models : [],
-        error: data.error,
-      });
-    } catch {
-      // Leave current state untouched on transient failure
-    }
-  }, [aceSessionId]);
-
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch('/api/acemusic/status');
-        if (!res.ok || cancelled) return;
-        const data = await res.json();
-        if (cancelled) return;
-        setAceMusicStatus({
-          connected: Boolean(data.connected),
-          source: data.source || 'none',
-          providerId: data.providerId || 'acemusic',
-          baseUrl: data.baseUrl || 'https://api.acemusic.ai',
-          models: Array.isArray(data.models) ? data.models : [],
-          error: data.error,
-        });
-      } catch {
-        // Leave initial state untouched on transient error
-      }
-    })();
     (async () => {
       try {
         const res = await fetch('/api/byok/status');
@@ -2328,7 +2199,6 @@ export default function App() {
   const sidebarExpanded = prefs.sidebarCollapsed === null ? true : !prefs.sidebarCollapsed;
 
   const sharedToolsProps = {
-    aceMusicConnected: aceMusicStatus.connected,
     onOpenWrite: () => setActiveView('write'),
     onOpenComposeInStudio: () => {
       setActiveView('studio');
@@ -2340,11 +2210,6 @@ export default function App() {
       setStemModalOpen(true);
     },
     onTriggerImportFile: () => quickImportInputRef.current?.click(),
-    onOpenAceMusic: () => setActiveView('acemusic'),
-    onOpenAccountSettings: () => {
-      setSettingsCategory('accounts');
-      setActiveView('settings');
-    },
     onOpenExport: () => {
       setActiveView('studio');
       notify('Use the Export menu in Studio to bounce WAV, MIDI, or .aceproj.');
@@ -2482,7 +2347,6 @@ export default function App() {
           onImportMidiFile={handleImportMidiFile}
           onImportAudioFile={handleImportAudioFile}
           onOpenLinuxModal={() => setLinuxModalOpen(true)}
-          onOpenAceMusic={() => setAceMusicOpen(true)}
           onOpenStemSeparator={() => {
             setStemTargetTrackId(selectedTrack?.kind === 'audio' ? selectedTrack.id : null);
             setStemModalOpen(true);
@@ -2492,7 +2356,6 @@ export default function App() {
             setActiveView('settings');
           }}
           byokConnectedCount={byokVault.connections.length}
-          aceMusicConnected={aceMusicStatus.connected}
           activeView={activeView}
           onChangeView={setActiveView}
           onNewProject={() => setNewProjectOpen(true)}
@@ -2888,9 +2751,6 @@ export default function App() {
             commitProject((p) => ({ ...p, masterVolume }), false)
           }
           onAuditionVoice={handleAuditionVoice}
-          aceMusicConnected={aceMusicStatus.connected}
-          aceMusicModelCount={aceMusicStatus.models.length}
-          onOpenAceMusic={() => setAceMusicOpen(true)}
         />
 
         {/* Compact Right Dock Rail (desktop >=1024px; mobile/tablet uses transport bar button) */}
@@ -2958,10 +2818,7 @@ export default function App() {
           )}
           byokSessionId={byokSessionId}
           canAutoRoute={byokVault.serverGeminiConfigured || byokVault.connections.length > 0}
-          aceSessionId={aceSessionId}
-          aceMusicConnected={aceMusicStatus.connected}
           onOpenSettings={() => setActiveView('settings')}
-          onOpenAceMusicPage={() => setActiveView('acemusic')}
           onBackToStudio={() => setActiveView('studio')}
           onPushLyricsToClip={(lyricsText) => {
             if (!selectedTrack || !selectedClip || selectedClip.notes.length === 0) return;
@@ -2986,19 +2843,6 @@ export default function App() {
             }));
             notify(`Synced lyrics onto ${nextNotes.length} note(s) in "${selectedClip.name}".`);
           }}
-          onImportAudioFile={handleImportAudioFile}
-          onOpenGoogleDrivePicker={() => setGooglePickerModalOpen(true)}
-          onNotify={notify}
-        />
-      )}
-
-      {/* Embedded acemusic.ai Window Page */}
-      {activeView === 'acemusic' && (
-        <AceMusicPage
-          aceMusicConnected={aceMusicStatus.connected}
-          onBackToStudio={() => setActiveView('studio')}
-          onOpenStudioSync={() => setActiveView('write')}
-          onOpenApiSettings={() => setAceMusicOpen(true)}
           onImportAudioFile={handleImportAudioFile}
           onOpenGoogleDrivePicker={() => setGooglePickerModalOpen(true)}
           onNotify={notify}
@@ -3031,11 +2875,8 @@ export default function App() {
             setByokVault(nextVault);
           }}
           onSelectActiveAiModel={setActiveAiModel}
-          aceMusicConnected={aceMusicStatus.connected}
-          aceMusicModelCount={aceMusicStatus.models.length}
           projectBpm={project.bpm}
           projectKey={project.keySignature}
-          onOpenAceMusic={() => setAceMusicOpen(true)}
           onOpenLinuxModal={() => setLinuxModalOpen(true)}
           onOpenStudioSync={() => setActiveView('write')}
           onBackToStudio={() => setActiveView('studio')}
@@ -3185,44 +3026,6 @@ export default function App() {
         midiError={midiError}
         onRequestMidi={requestMidiAccess}
         onClose={() => setLinuxModalOpen(false)}
-      />
-
-      <AceMusicModal
-        open={aceMusicOpen}
-        status={aceMusicStatus}
-        sessionId={aceSessionId}
-        projectBpm={project.bpm}
-        projectKey={project.keySignature}
-        activeClipLyrics={
-          selectedClip && selectedClip.notes.length > 0
-            ? [...selectedClip.notes]
-                .sort((a, b) => a.startBeat - b.startBeat || a.pitch - b.pitch)
-                .map((n) => n.lyric)
-                .filter(Boolean)
-                .join(' ')
-            : ''
-        }
-        onClose={() => setAceMusicOpen(false)}
-        onOpenAceMusicPage={() => {
-          setAceMusicOpen(false);
-          setActiveView('acemusic');
-        }}
-        onSessionChange={(nextSessionId, nextStatus) => {
-          setAceSessionId(nextSessionId);
-          setAceMusicStatus(nextStatus);
-          notify(
-            nextStatus.connected
-              ? `Connected acemusic.ai account (${nextStatus.models.length} model(s) loaded).`
-              : 'Disconnected acemusic.ai account.'
-          );
-        }}
-        onRefreshStatus={refreshAceMusicStatus}
-        onImportGeneratedAudio={async (blob, trackName) => {
-          const ext = blob.type.includes('wav') ? 'wav' : blob.type.includes('ogg') ? 'ogg' : 'mp3';
-          const safeName = `${trackName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32) || 'acemusic'}.${ext}`;
-          const file = new File([blob], safeName, { type: blob.type || 'audio/mpeg' });
-          await handleImportAudioFile(file);
-        }}
       />
 
       <StemSeparatorModal

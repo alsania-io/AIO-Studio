@@ -1,8 +1,6 @@
 import React from 'react';
 import {
-  Cloud,
   Download,
-  Globe,
   Monitor,
   PenLine,
   Scissors,
@@ -11,13 +9,10 @@ import {
 } from 'lucide-react';
 
 export interface StudioToolsSectionProps {
-  aceMusicConnected: boolean;
   onOpenWrite: () => void;
   onOpenComposeInStudio: () => void;
   onOpenStemSplitter: () => void;
   onTriggerImportFile: () => void;
-  onOpenAceMusic: () => void;
-  onOpenAccountSettings: () => void;
   onOpenExport: () => void;
   onOpenLinuxSetup: () => void;
 }
@@ -32,13 +27,10 @@ interface ToolItem {
 }
 
 export const StudioToolsSection: React.FC<StudioToolsSectionProps> = ({
-  aceMusicConnected,
   onOpenWrite,
   onOpenComposeInStudio,
   onOpenStemSplitter,
   onTriggerImportFile,
-  onOpenAceMusic,
-  onOpenAccountSettings,
   onOpenExport,
   onOpenLinuxSetup,
 }) => {
@@ -86,29 +78,6 @@ export const StudioToolsSection: React.FC<StudioToolsSectionProps> = ({
       ],
     },
     {
-      title: 'Generate Online',
-      items: [
-        {
-          id: 'acemusic-window',
-          name: 'acemusic.ai Window',
-          purpose: 'Open the online generator alongside AIO Studio and drop rendered stems back in.',
-          actionLabel: 'Open acemusic.ai',
-          icon: Globe,
-          onClick: onOpenAceMusic,
-        },
-        {
-          id: 'ace-account',
-          name: 'ACE Music Account',
-          purpose: aceMusicConnected
-            ? 'Your ACE Music API connection is linked and ready to manage.'
-            : 'Link or manage your ACE Music / Ace Data Cloud API connection.',
-          actionLabel: aceMusicConnected ? 'Manage' : 'Open Settings',
-          icon: Cloud,
-          onClick: onOpenAccountSettings,
-        },
-      ],
-    },
-    {
       title: 'Connect & Export',
       items: [
         {
@@ -140,7 +109,7 @@ export const StudioToolsSection: React.FC<StudioToolsSectionProps> = ({
         <span className="text-xs text-[#8B95A7]">Grouped by job</span>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {groups.map((group) => (
           <div
             key={group.title}

@@ -36,8 +36,6 @@ export interface SettingsExtraPanelsProps {
   storageHealth: StorageHealthInfo;
   projectBpm: number;
   projectKey: string;
-  aceMusicConnected: boolean;
-  aceMusicModelCount: number;
   totalMissingAudio: number;
   folderSyncSupported: boolean;
   folderSyncConnectedName: string | null;
@@ -52,7 +50,6 @@ export interface SettingsExtraPanelsProps {
   onConnectSyncFolder: () => void;
   onSyncFolderNow: (resolution?: 'merge-keep-newer' | 'keep-both' | 'push-local') => void;
   onDisconnectSyncFolder: () => void;
-  onOpenAceMusic: () => void;
   onOpenLinuxModal: () => void;
   onResetPrefs: () => void;
   settingsBackup: SettingsBackupCardProps;
@@ -74,8 +71,6 @@ export const SettingsExtraPanels: React.FC<SettingsExtraPanelsProps> = ({
   storageHealth,
   projectBpm,
   projectKey,
-  aceMusicConnected,
-  aceMusicModelCount,
   totalMissingAudio,
   folderSyncSupported,
   folderSyncConnectedName,
@@ -90,7 +85,6 @@ export const SettingsExtraPanels: React.FC<SettingsExtraPanelsProps> = ({
   onConnectSyncFolder,
   onSyncFolderNow,
   onDisconnectSyncFolder,
-  onOpenAceMusic,
   onOpenLinuxModal,
   onResetPrefs,
   settingsBackup,
@@ -333,27 +327,6 @@ export const SettingsExtraPanels: React.FC<SettingsExtraPanelsProps> = ({
     return (
       <div className="space-y-5">
         <GoogleDrivePickerPanel {...googleDrive} compact />
-
-        <section className="rounded-xl border border-[#252C3B] bg-[#121620] p-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <Cloud className="h-5 w-5 text-emerald-400 mt-0.5 shrink-0" />
-            <div>
-              <h3 className="text-sm font-semibold text-[#E6E9EF]">ACE Music / Ace Data Cloud Account</h3>
-              <p className="text-xs text-[#8B95A7] mt-0.5">
-                {aceMusicConnected
-                  ? `Connected · ${aceMusicModelCount} audio model(s) loaded`
-                  : 'Link your ACE-Step compatible API token for cloud music synthesis.'}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenAceMusic}
-            className="min-h-[44px] sm:min-h-[38px] rounded-lg border border-[#2C3546] bg-[#18202E] px-4 text-xs font-medium text-[#E6E9EF] hover:border-emerald-500/50"
-          >
-            {aceMusicConnected ? 'Manage' : 'Connect'}
-          </button>
-        </section>
       </div>
     );
   }

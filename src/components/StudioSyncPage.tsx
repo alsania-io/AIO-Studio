@@ -7,8 +7,6 @@ import {
   BookmarkPlus,
   Check,
   Copy,
-  ExternalLink,
-  Globe,
   HardDrive,
   History,
   Loader2,
@@ -49,10 +47,7 @@ interface StudioSyncPageProps {
   canPushLyricsToClip: boolean;
   byokSessionId: string | null;
   canAutoRoute?: boolean;
-  aceSessionId?: string | null;
-  aceMusicConnected?: boolean;
   onOpenSettings: () => void;
-  onOpenAceMusicPage: () => void;
   onBackToStudio: () => void;
   onPushLyricsToClip: (lyricsText: string) => void;
   onImportAudioFile: (file: File) => Promise<void>;
@@ -76,10 +71,7 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
   canPushLyricsToClip,
   byokSessionId,
   canAutoRoute = false,
-  aceSessionId = null,
-  aceMusicConnected = false,
   onOpenSettings,
-  onOpenAceMusicPage,
   onBackToStudio,
   onPushLyricsToClip,
   onImportAudioFile,
@@ -447,74 +439,6 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
     }, 2000);
   };
 
-  const pollCloudMusicJob = (taskId: string, modelLabel: string, attempts = 0) => {
-    if (attempts > 180) {
-      stopPolling();
-      setGenError('Timed out waiting for ACE Music cloud generation to finish.');
-      return;
-    }
-
-    pollTimerRef.current = window.setTimeout(async () => {
-      try {
-        const res = await fetch('/api/acemusic/task', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(aceSessionId ? { Authorization: `Bearer ${aceSessionId}` } : {}),
-          },
-          body: JSON.stringify({ taskId }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          stopPolling();
-          setGenError(data.error || 'Failed to poll music generation job.');
-          return;
-        }
-
-        if (data.status === 'succeeded') {
-          const audioUrl = Array.isArray(data.audioUrls) ? data.audioUrls[0] : '';
-          if (!audioUrl) {
-            stopPolling();
-            setGenError('Task completed without returning a downloadable audio URL.');
-            return;
-          }
-          setJobStage('Importing rendered audio into Studio timeline…');
-          const audioRes = await fetch(`/api/acemusic/audio?url=${encodeURIComponent(audioUrl)}`, {
-            headers: aceSessionId ? { Authorization: `Bearer ${aceSessionId}` } : {},
-          });
-          if (!audioRes.ok) {
-            stopPolling();
-            setGenError(`Audio download failed (HTTP ${audioRes.status}).`);
-            return;
-          }
-          const blob = await audioRes.blob();
-          const safeBase = modelLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 28) || 'music';
-          const file = new File([blob], `${safeBase}.${syncState.audioFormat}`, {
-            type: blob.type || `audio/${syncState.audioFormat}`,
-          });
-          await onImportAudioFile(file);
-          stopPolling();
-          onBackToStudio();
-          return;
-        }
-
-        if (data.status === 'failed') {
-          stopPolling();
-          setGenError(data.error || 'Upstream generation task failed.');
-          return;
-        }
-
-        setJobStage(
-          data.status === 'queued' ? `Queued on ${modelLabel}…` : `Rendering audio with ${modelLabel}…`
-        );
-        pollCloudMusicJob(taskId, modelLabel, attempts + 1);
-      } catch {
-        stopPolling();
-        setGenError('Lost connection while polling ACE Music task.');
-      }
-    }, 2500);
-  };
-
   const tryDirectAceStepModel = async (
     targetModel: SyncModelEntry,
     promptText: string,
@@ -524,7 +448,7 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
       return {
         handled: false,
         error:
-          'Direct audio synthesis requires an ACE-Step Music API endpoint. Use Bundle to send your lyrics & prompt to acemusic.ai/create/.',
+          'Direct audio synthesis requires an ACE-Step Music API endpoint configured in Settings → Models & Providers.',
       };
     }
 
@@ -628,7 +552,7 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
       return;
     }
 
-    // Auto-Route by Capability across configured local/custom ACE-Step models + ACE Music server router
+    // Auto-Route by Capability across configured local/custom ACE-Step models
     const rankedLocal = rankMusicAutoCandidates(musicModels, (m) => Boolean(resolveRuntimeToken(m)));
     let lastError: string | undefined;
 
@@ -638,53 +562,10 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
       lastError = attempt.error;
     }
 
-    if (aceMusicConnected) {
-      setJobStage('Auto-routing music generation via @alsania-io/ai-router…');
-      try {
-        const res = await fetch('/api/acemusic/generate', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(aceSessionId ? { Authorization: `Bearer ${aceSessionId}` } : {}),
-          },
-          body: JSON.stringify({
-            model: 'auto',
-            prompt: promptText,
-            lyrics: lyricsText,
-            instrumental: syncState.instrumental,
-            bpm: projectBpm,
-            keySignature: projectKey,
-            durationSeconds: syncState.durationSeconds,
-            language: syncState.language.slice(0, 2).toLowerCase(),
-            taskType: 'text2music',
-            audioFormat: syncState.audioFormat,
-          }),
-        });
-        const data = (await res.json().catch(() => ({}))) as {
-          taskId?: string;
-          model?: string;
-          error?: string;
-        };
-        if (!res.ok || !data.taskId) {
-          stopPolling();
-          setGenError(data.error || lastError || 'Cloud music generation failed.');
-          return;
-        }
-        const modelLabel = data.model || 'ACE-Step XL';
-        setJobStage(`Auto-routed to ${modelLabel}. Waiting for audio…`);
-        pollCloudMusicJob(data.taskId, modelLabel);
-        return;
-      } catch {
-        stopPolling();
-        setGenError(lastError || 'Could not reach server ACE Music auto-router.');
-        return;
-      }
-    }
-
     stopPolling();
     setGenError(
       lastError ||
-        'No music backend connected yet. Connect ACE Music / Ace Data Cloud or add an ACE-Step model in Settings → Models & Providers.'
+        'No music backend connected yet. Add an ACE-Step model in Settings → Models & Providers.'
     );
   };
 
@@ -786,14 +667,6 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
           >
             <Settings className="h-3.5 w-3.5 text-emerald-400" />
             Models &amp; Providers ({syncState.models.length})
-          </button>
-          <button
-            type="button"
-            onClick={onOpenAceMusicPage}
-            className="hidden sm:inline-flex items-center gap-1.5 text-xs text-[#9AA6BA] hover:text-emerald-400 transition-colors whitespace-nowrap"
-          >
-            <Globe className="h-3.5 w-3.5" />
-            acemusic.ai
           </button>
           <button
             type="button"
@@ -1213,14 +1086,6 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
                       onChange={(e) => handleImportFile(e.target.files?.[0])}
                     />
                     <div className="flex items-center gap-2 shrink-0">
-                      <a
-                        href="https://acemusic.ai/create/"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[#9AA6BA] hover:text-emerald-400"
-                      >
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
                       <button
                         type="button"
                         disabled={importingFile}

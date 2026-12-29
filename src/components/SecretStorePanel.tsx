@@ -56,7 +56,6 @@ export interface SecretStorePanelProps {
 const KIND_LABELS: Record<SecretKind, string> = {
   'byok-official': 'Official Provider',
   'custom-provider': 'Custom Base URL',
-  acemusic: 'ACE Music',
   custom: 'General / Custom',
 };
 
@@ -256,11 +255,9 @@ export const SecretStorePanel: React.FC<SecretStorePanelProps> = ({
       entryName.trim() ||
       (entryKind === 'byok-official'
         ? `${providerNameMap.get(entryProviderId) || entryProviderId} Key`
-        : entryKind === 'acemusic'
-          ? 'ACE Music Token'
-          : entryKind === 'custom-provider'
-            ? `${customProviders.find((p) => p.id === entryCustomProviderId)?.label || 'Custom Provider'} Key`
-            : 'Custom API Key');
+        : entryKind === 'custom-provider'
+          ? `${customProviders.find((p) => p.id === entryCustomProviderId)?.label || 'Custom Provider'} Key`
+          : 'Custom API Key');
 
     setSavingEntry(true);
     try {
@@ -394,7 +391,7 @@ export const SecretStorePanel: React.FC<SecretStorePanelProps> = ({
               <h2 className="text-sm font-semibold text-[#E6E9EF]">Create Your Encrypted Secret Store</h2>
             </div>
             <p className="text-xs text-[#8B95A7] leading-relaxed">
-              Save OpenAI, Anthropic, Gemini, custom endpoint, and ACE Music keys safely across reloads. AIO Studio reads directly from this store whenever you unlock it.
+              Save OpenAI, Anthropic, Gemini, and custom endpoint keys safely across reloads. AIO Studio reads directly from this store whenever you unlock it.
             </p>
           </div>
 
@@ -634,7 +631,6 @@ export const SecretStorePanel: React.FC<SecretStorePanelProps> = ({
                 >
                   <option value="byok-official">Official Provider (OpenAI, Anthropic, Gemini…)</option>
                   <option value="custom-provider">Custom Base URL Provider</option>
-                  <option value="acemusic">ACE Music Token</option>
                   <option value="custom">General / Custom API Key</option>
                 </select>
               </label>

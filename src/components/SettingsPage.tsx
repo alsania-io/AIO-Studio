@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
-  Cloud,
   Cpu,
   ExternalLink,
   Eye,
@@ -71,16 +70,13 @@ interface SettingsPageProps {
   activeAiModel: ActiveAiModelSelection;
   onSessionUpdate: (nextSessionId: string | null, nextVault: ByokVaultState) => void;
   onSelectActiveAiModel: (selection: ActiveAiModelSelection) => void;
-  aceMusicConnected: boolean;
-  aceMusicModelCount: number;
   projectBpm: number;
   projectKey: string;
-  onOpenAceMusic: () => void;
   onOpenLinuxModal: () => void;
   onOpenStudioSync: () => void;
   onBackToStudio: () => void;
   onNotify: (msg: string) => void;
-  extraPanels: Omit<SettingsExtraPanelsProps, 'category' | 'searchQuery' | 'projectBpm' | 'projectKey' | 'aceMusicConnected' | 'aceMusicModelCount' | 'onOpenAceMusic' | 'onOpenLinuxModal'>;
+  extraPanels: Omit<SettingsExtraPanelsProps, 'category' | 'searchQuery' | 'projectBpm' | 'projectKey' | 'onOpenLinuxModal'>;
   secretStore: Omit<SecretStorePanelProps, 'providers' | 'customProviders' | 'prefs' | 'onUpdatePrefs' | 'onNotify'> & {
     onQuickSaveSecret: (input: UpsertSecretInput) => Promise<void>;
   };
@@ -120,11 +116,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   activeAiModel,
   onSessionUpdate,
   onSelectActiveAiModel,
-  aceMusicConnected,
-  aceMusicModelCount,
   projectBpm,
   projectKey,
-  onOpenAceMusic,
   onOpenLinuxModal,
   onOpenStudioSync,
   onBackToStudio,
@@ -1027,7 +1020,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     { id: 'secrets', label: 'Secret Store', keywords: 'secret store vault api key passphrase encrypt decrypt backup lock credentials' },
     { id: 'workspace', label: 'Workspace & Projects', keywords: 'workspace projects startup home list grid sort sidebar reduced motion animation' },
     { id: 'audio', label: 'Audio & Hardware', keywords: 'audio hardware bpm key midi linux pipewire alsa desktop stem' },
-    { id: 'accounts', label: 'Connected Accounts', keywords: 'accounts ace music cloud token' },
+    { id: 'accounts', label: 'Connected Accounts', keywords: 'accounts google drive oauth cloud picker' },
     { id: 'data', label: 'Data & Backups', keywords: 'data backups restore settings preferences secret store storage indexeddb persist quota migration legacy export import bundle folder sync drive cloud trash' },
   ];
 
@@ -1749,10 +1742,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       </select>
                       {key === 'activeMusicModelId' &&
                         currentVal === '__auto__' &&
-                        list.length === 0 &&
-                        !aceMusicConnected && (
+                        list.length === 0 && (
                           <span className="block text-[10px] text-[#7F8B9F]">
-                            Connect ACE Music or add a local ACE-Step model below to route audio generation.
+                            Add a local or custom ACE-Step model below to route audio generation.
                           </span>
                         )}
                     </label>
@@ -2478,9 +2470,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               searchQuery={settingsSearch}
               projectBpm={projectBpm}
               projectKey={projectKey}
-              aceMusicConnected={aceMusicConnected}
-              aceMusicModelCount={aceMusicModelCount}
-              onOpenAceMusic={onOpenAceMusic}
               onOpenLinuxModal={onOpenLinuxModal}
             />
           </div>

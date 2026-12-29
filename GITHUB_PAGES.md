@@ -40,7 +40,7 @@ Browser-side Google Sign-In, Drive, and Picker work on GitHub Pages once your do
 
 ## Static-Only Limitations
 
-GitHub Pages serves only static files from `dist/`. Express server proxy routes (`/api/*` — server-side Gemini, BYOK server proxy, and ACE Music server proxy) do not run on GitHub Pages. Everything that runs client-side continues to work normally:
+GitHub Pages serves only static files from `dist/`. Express server proxy routes (`/api/*` — server-side Gemini and BYOK server proxy) do not run on GitHub Pages. Everything that runs client-side continues to work normally:
 
 - IndexedDB library, Trash/restore, local audio blob storage, and backups
 - Web Audio synthesis engine, piano roll, pitch editing, MIDI & WAV export

@@ -1,13 +1,11 @@
 import React, { useRef, useState } from 'react';
 import {
   ChevronDown,
-  Cloud,
   Download,
   FileAudio,
   FileJson,
   FileMusic,
   FolderOpen,
-  Globe,
   HardDrive,
   Monitor,
   MoreHorizontal,
@@ -54,11 +52,9 @@ interface TopBarProps {
   onImportMidiFile: (file: File) => void;
   onImportAudioFile: (file: File) => void;
   onOpenLinuxModal: () => void;
-  onOpenAceMusic: () => void;
   onOpenStemSeparator: () => void;
   onOpenSettings: () => void;
   byokConnectedCount: number;
-  aceMusicConnected: boolean;
   activeView: AppView;
   onChangeView: (view: AppView) => void;
   onNewProject: () => void;
@@ -70,7 +66,6 @@ const VIEW_LABELS: Record<AppView, string> = {
   projects: 'Projects',
   write: 'Write',
   studio: 'Studio',
-  acemusic: 'acemusic.ai',
   settings: 'Settings',
 };
 
@@ -99,11 +94,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onImportMidiFile,
   onImportAudioFile,
   onOpenLinuxModal,
-  onOpenAceMusic,
   onOpenStemSeparator,
   onOpenSettings,
   byokConnectedCount,
-  aceMusicConnected,
   activeView,
   onChangeView,
   onNewProject,
@@ -275,17 +268,6 @@ export const TopBar: React.FC<TopBarProps> = ({
                     Export .aceproj
                   </button>
                   <div className="my-1 border-t border-[#252C3B]" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onChangeView('acemusic');
-                      setMenuOpen(null);
-                    }}
-                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-3 text-left text-xs text-[#D5DAE3] hover:bg-[#1E2534]"
-                  >
-                    <Globe className="h-4 w-4 text-emerald-400" />
-                    Open acemusic.ai
-                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -597,19 +579,6 @@ export const TopBar: React.FC<TopBarProps> = ({
               >
                 <Scissors className="h-3.5 w-3.5 text-emerald-400" />
                 <span className="hidden xl:inline">Stems</span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenAceMusic}
-                title={aceMusicConnected ? 'ACE Music connected' : 'Connect ACE Music account'}
-                className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  aceMusicConnected
-                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-                    : 'border-[#2C3546] bg-[#151A24] text-[#D5DAE3] hover:border-[#3E4A61]'
-                }`}
-              >
-                <Cloud className="h-3.5 w-3.5 text-emerald-400" />
-                <span className="hidden xl:inline">{aceMusicConnected ? 'ACE Music' : 'Connect ACE'}</span>
               </button>
               <button
                 type="button"

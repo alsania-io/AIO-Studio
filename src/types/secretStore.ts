@@ -9,7 +9,7 @@
  * values exist strictly in JS memory while the vault is unlocked.
  */
 
-export type SecretKind = 'byok-official' | 'custom-provider' | 'acemusic' | 'custom';
+export type SecretKind = 'byok-official' | 'custom-provider' | 'custom';
 
 export interface SecretEntry {
   id: string;
@@ -83,7 +83,7 @@ const SALT_BYTES = 16;
 const IV_BYTES = 12;
 const KEY_BITS = 256;
 
-const VALID_KINDS = new Set<SecretKind>(['byok-official', 'custom-provider', 'acemusic', 'custom']);
+const VALID_KINDS = new Set<SecretKind>(['byok-official', 'custom-provider', 'custom']);
 const VALID_B64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 function getSubtleCrypto(): SubtleCrypto {
@@ -198,8 +198,8 @@ export function createSecretId(): string {
 /**
  * Adds or updates a secret entry cleanly.
  * - Matches by explicit `id` when editing.
- * - Otherwise deduplicates connectable keys by `(kind, providerId)` for official BYOK,
- *   `(kind, customProviderId)` for custom providers, or single `acemusic` entry.
+ * - Otherwise deduplicates connectable keys by `(kind, providerId)` for official BYOK
+ *   or `(kind, customProviderId)` for custom providers.
  */
 export function upsertSecretEntry(
   existing: SecretEntry[],
@@ -226,8 +226,6 @@ export function upsertSecretEntry(
     matchIndex = existing.findIndex((e) => e.kind === 'byok-official' && e.providerId === providerId);
   } else if (input.kind === 'custom-provider' && customProviderId) {
     matchIndex = existing.findIndex((e) => e.kind === 'custom-provider' && e.customProviderId === customProviderId);
-  } else if (input.kind === 'acemusic') {
-    matchIndex = existing.findIndex((e) => e.kind === 'acemusic');
   }
 
   if (matchIndex === -1 && existing.length >= MAX_SECRET_ENTRIES) {

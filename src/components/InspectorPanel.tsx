@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Cloud,
   Play,
   SlidersHorizontal,
   Sparkles,
@@ -29,9 +28,6 @@ interface InspectorPanelProps {
   onUpdateTrackMix: (trackId: string, patch: Partial<Pick<StudioTrack, 'volume' | 'pan' | 'muted' | 'solo'>>) => void;
   onMasterVolumeChange: (volume: number) => void;
   onAuditionVoice: (voice: VoiceProfile) => void;
-  aceMusicConnected: boolean;
-  aceMusicModelCount: number;
-  onOpenAceMusic: () => void;
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
@@ -50,9 +46,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onUpdateTrackMix,
   onMasterVolumeChange,
   onAuditionVoice,
-  aceMusicConnected,
-  aceMusicModelCount,
-  onOpenAceMusic,
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<'All' | 'Vocal' | 'Choir' | 'Instrument'>('All');
 
@@ -121,29 +114,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       <div className="flex-1 overflow-y-auto p-3">
         {activeTab === 'voices' && selectedTrack && primaryVoice && blendedVoice && (
           <div className="flex flex-col gap-4">
-            {/* Online acemusic.ai Account Shortcut */}
-            <button
-              onClick={onOpenAceMusic}
-              className="flex items-center justify-between gap-2 rounded-lg border border-[#252C3B] bg-[#141923] px-3 py-2 text-left hover:border-emerald-500/50 transition-colors"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <Cloud className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                <div className="min-w-0">
-                  <div className="truncate text-[11px] font-medium text-[#E6E9EF]">
-                    {aceMusicConnected ? 'acemusic.ai Models' : 'Connect acemusic.ai'}
-                  </div>
-                  <div className="truncate text-[10px] text-[#8B95A7]">
-                    {aceMusicConnected
-                      ? `${aceMusicModelCount} online model(s) ready`
-                      : 'Use online cloud models in studio'}
-                  </div>
-                </div>
-              </div>
-              <span className="text-[10px] font-medium text-emerald-400 shrink-0">
-                {aceMusicConnected ? 'Open' : 'Link'}
-              </span>
-            </button>
-
             {/* Active VoiceMix Blending Card */}
             {selectedTrack.kind !== 'audio' && (
               <div className="rounded-lg border border-[#252C3B] bg-[#141923] p-3">

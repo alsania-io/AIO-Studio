@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
-  Cloud,
   ExternalLink,
   Eye,
   EyeOff,
@@ -38,14 +37,11 @@ interface SettingsModalProps {
   sessionId: string | null;
   vault: ByokVaultState;
   activeModel: ActiveAiModelSelection;
-  aceMusicConnected: boolean;
-  aceMusicModelCount: number;
   projectBpm: number;
   projectKey: string;
   onClose: () => void;
   onSessionUpdate: (nextSessionId: string | null, nextVault: ByokVaultState) => void;
   onSelectActiveModel: (selection: ActiveAiModelSelection) => void;
-  onOpenAceMusic: () => void;
   onOpenLinuxModal: () => void;
   onNotify: (msg: string) => void;
 }
@@ -57,14 +53,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   sessionId,
   vault,
   activeModel,
-  aceMusicConnected,
-  aceMusicModelCount,
   projectBpm,
   projectKey,
   onClose,
   onSessionUpdate,
   onSelectActiveModel,
-  onOpenAceMusic,
   onOpenLinuxModal,
   onNotify,
 }) => {
@@ -787,32 +780,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     );
                   })}
                 </div>
-              </div>
-
-              {/* Audio Model Provider Shortcut (ACE Music) */}
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-[#252C3B] bg-[#141923] px-4 py-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Cloud className="h-4 w-4 shrink-0 text-emerald-400" />
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium text-[#E6E9EF]">
-                      Audio Generation Account (ACE Music / Ace Data Cloud)
-                    </div>
-                    <div className="text-[10px] text-[#8B95A7]">
-                      {aceMusicConnected
-                        ? `Connected · ${aceMusicModelCount} audio model(s) loaded`
-                        : 'Link your ACE-Step compatible API token for cloud audio generation'}
-                    </div>
-                  </div>
-                </div>
-                <button
-                  onClick={() => {
-                    onClose();
-                    onOpenAceMusic();
-                  }}
-                  className="shrink-0 rounded-md border border-[#2C3546] bg-[#1A2130] px-3 py-1.5 text-xs font-medium text-[#E6E9EF] hover:border-emerald-500/50 transition-colors"
-                >
-                  {aceMusicConnected ? 'Manage' : 'Connect'}
-                </button>
               </div>
             </>
           )}

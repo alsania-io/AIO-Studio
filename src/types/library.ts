@@ -2,7 +2,7 @@ import { StudioProject } from './studio';
 
 /** One exact destination set across desktop, tablet, and phone. */
 export type PrimaryView = 'home' | 'projects' | 'write' | 'studio';
-export type UtilityView = 'acemusic' | 'settings';
+export type UtilityView = 'settings';
 export type AppView = PrimaryView | UtilityView;
 
 export type ProjectStatus = 'draft' | 'in-progress' | 'ready' | 'archived';
