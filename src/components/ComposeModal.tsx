@@ -13,6 +13,7 @@ import {
   ModelModalityDirection,
   ModelModalityFilter,
   formatModalityIoText,
+  isModelCompatibleWithRole,
   matchesModelFilter,
   summarizeAvailableModalities,
 } from '../utils/modelModalities';
@@ -52,7 +53,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
   const [modelFilterModality, setModelFilterModality] = useState<ModelModalityFilter>('all');
   const [modelFilterDirection, setModelFilterDirection] = useState<ModelModalityDirection>('any');
 
-  const modelOptions = useMemo(() => getAvailableModelSelections(byokVault), [byokVault]);
+  const modelOptions = useMemo(() => getAvailableModelSelections(byokVault, 'compose'), [byokVault]);
   const modelSummary = useMemo(
     () =>
       summarizeAvailableModalities(modelOptions, (s) => ({
@@ -191,12 +192,17 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
               const filteredConnections = byokVault.connections
                 .map((conn) => {
                   const meta = byokVault.providers.find((p) => p.id === conn.providerId);
-                  const models = conn.models.filter((m) =>
-                    matchesModelFilter(
-                      { ...m, providerName: meta?.name || conn.providerId },
-                      filterCriteria,
-                      { providerId: conn.providerId, protocol: meta?.protocol }
-                    )
+                  const models = conn.models.filter(
+                    (m) =>
+                      isModelCompatibleWithRole(m, 'compose', {
+                        providerId: conn.providerId,
+                        protocol: meta?.protocol,
+                      }) &&
+                      matchesModelFilter(
+                        { ...m, providerName: meta?.name || conn.providerId },
+                        filterCriteria,
+                        { providerId: conn.providerId, protocol: meta?.protocol }
+                      )
                   );
                   return { conn, meta, models };
                 })

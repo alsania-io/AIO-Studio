@@ -23,6 +23,7 @@ import {
   SyncCapability,
   SyncModelEntry,
   extractAudioUrlFromResponse,
+  getModelsForRole,
   normalizeBaseForAceStep,
   normalizeBaseForOpenAi,
   providerTokenKey,
@@ -91,9 +92,9 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
   const pollTimerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const lyricsModels = useMemo(() => syncState.models.filter((m) => m.capabilities.includes('lyrics')), [syncState.models]);
-  const styleModels = useMemo(() => syncState.models.filter((m) => m.capabilities.includes('style')), [syncState.models]);
-  const musicModels = useMemo(() => syncState.models.filter((m) => m.capabilities.includes('music')), [syncState.models]);
+  const lyricsModels = useMemo(() => getModelsForRole(syncState.models, 'lyrics'), [syncState.models]);
+  const styleModels = useMemo(() => getModelsForRole(syncState.models, 'style'), [syncState.models]);
+  const musicModels = useMemo(() => getModelsForRole(syncState.models, 'music'), [syncState.models]);
 
   const activeLyricsModel = useMemo(
     () =>
@@ -795,9 +796,9 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
                       value={
                         syncState.activeLyricsModelId === '__auto__' && canAutoRoute
                           ? '__auto__'
-                          : syncState.activeLyricsModelId ||
-                            lyricsModels[0]?.id ||
-                            (canAutoRoute ? '__auto__' : '')
+                          : lyricsModels.some((m) => m.id === syncState.activeLyricsModelId)
+                            ? syncState.activeLyricsModelId || ''
+                            : lyricsModels[0]?.id || (canAutoRoute ? '__auto__' : '')
                       }
                       disabled={lyricsModels.length === 0 && !canAutoRoute}
                       onChange={(e) => onUpdateSyncState({ activeLyricsModelId: e.target.value || null })}
@@ -969,9 +970,9 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
                         value={
                           syncState.activeStyleModelId === '__auto__' && canAutoRoute
                             ? '__auto__'
-                            : syncState.activeStyleModelId ||
-                              styleModels[0]?.id ||
-                              (canAutoRoute ? '__auto__' : '')
+                            : styleModels.some((m) => m.id === syncState.activeStyleModelId)
+                              ? syncState.activeStyleModelId || ''
+                              : styleModels[0]?.id || (canAutoRoute ? '__auto__' : '')
                         }
                         disabled={styleModels.length === 0 && !canAutoRoute}
                         onChange={(e) => onUpdateSyncState({ activeStyleModelId: e.target.value || null })}
@@ -1024,7 +1025,9 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
                       value={
                         syncState.activeMusicModelId === '__auto__'
                           ? '__auto__'
-                          : syncState.activeMusicModelId || musicModels[0]?.id || '__auto__'
+                          : musicModels.some((m) => m.id === syncState.activeMusicModelId)
+                            ? syncState.activeMusicModelId || ''
+                            : musicModels[0]?.id || '__auto__'
                       }
                       onChange={(e) => onUpdateSyncState({ activeMusicModelId: e.target.value || null })}
                       className="max-w-[165px] rounded border border-[#2C3546] bg-[#121620] px-1.5 py-1 text-[10px] text-[#C5CCD8] outline-none"

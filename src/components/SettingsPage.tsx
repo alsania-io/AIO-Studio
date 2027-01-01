@@ -37,6 +37,7 @@ import {
   SyncModelEntry,
   SyncProtocol,
   clampLocalSettings,
+  getModelsForRole,
   inferProviderLabelFromUrl,
   normalizeBaseForAceStep,
   normalizeBaseForOpenAi,
@@ -50,6 +51,9 @@ import {
   ModelModalityFilter,
   formatModalityIoText,
   formatModalityIoVerbose,
+  formatModalityList,
+  getCompatibleRoles,
+  isModelCompatibleWithRole,
   matchesModelFilter,
   resolveModelModalities,
   summarizeAvailableModalities,
@@ -191,7 +195,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [composeRoleQuery, setComposeRoleQuery] = useState('');
   const [composeRoleModality, setComposeRoleModality] = useState<ModelModalityFilter>('all');
 
-  const allVaultSelections = useMemo(() => getAvailableModelSelections(byokVault), [byokVault]);
+  const allVaultSelections = useMemo(
+    () => getAvailableModelSelections(byokVault, 'compose'),
+    [byokVault]
+  );
   const connectionMap = useMemo(
     () => new Map(byokVault.connections.map((c) => [c.providerId, c])),
     [byokVault.connections]
@@ -261,9 +268,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     return groups;
   }, [syncState.byokProviders, byokVault]);
 
-  const lyricsModels = useMemo(() => syncState.models.filter((m) => m.capabilities.includes('lyrics')), [syncState.models]);
-  const styleModels = useMemo(() => syncState.models.filter((m) => m.capabilities.includes('style')), [syncState.models]);
-  const musicModels = useMemo(() => syncState.models.filter((m) => m.capabilities.includes('music')), [syncState.models]);
+  const lyricsModels = useMemo(() => getModelsForRole(syncState.models, 'lyrics'), [syncState.models]);
+  const styleModels = useMemo(() => getModelsForRole(syncState.models, 'style'), [syncState.models]);
+  const musicModels = useMemo(() => getModelsForRole(syncState.models, 'music'), [syncState.models]);
 
   const rosterSummary = useMemo(
     () =>
@@ -375,6 +382,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       setLocalDiscovered(list);
       setLocalModelId(list[0].id);
       if (!localDisplayName.trim()) setLocalDisplayName(list[0].name);
+      const firstRoles = getCompatibleRoles(list[0], {
+        protocol: localProtocol === 'acestep-api' ? 'acestep' : localProtocol,
+      });
+      if (firstRoles.length > 0) {
+        setLocalCaps((prev) => {
+          const valid = prev.filter((c) => firstRoles.includes(c));
+          return valid.length > 0 ? valid : firstRoles.includes('music') ? ['music'] : ['lyrics', 'style'];
+        });
+      }
     } catch (err: unknown) {
       setLocalScanError(
         err instanceof Error
@@ -412,6 +428,25 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       cleanedModelId,
       { protocol: localProtocol === 'acestep-api' ? 'acestep' : localProtocol }
     );
+    const compatibleLocalCaps = getCompatibleRoles(
+      {
+        id: cleanedModelId,
+        inputModalities: localModalities.inputModalities,
+        outputModalities: localModalities.outputModalities,
+      },
+      { protocol: localProtocol === 'acestep-api' ? 'acestep' : localProtocol }
+    );
+    if (compatibleLocalCaps.length === 0) {
+      setLocalFormError(
+        `This model only outputs ${formatModalityList(localModalities.outputModalities)} and is not compatible with Lyrics, Style, or Music.`
+      );
+      return;
+    }
+    const effectiveLocalCaps = localCaps.filter((c) => compatibleLocalCaps.includes(c));
+    if (effectiveLocalCaps.length === 0) {
+      setLocalFormError('Select at least one compatible capability for this model.');
+      return;
+    }
 
     const entry: SyncModelEntry = {
       id: generateId('syncm'),
@@ -420,7 +455,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       source: 'local',
       protocol: localProtocol,
       endpointUrl: cleanUrl,
-      capabilities: [...localCaps],
+      capabilities: effectiveLocalCaps,
       inputModalities: localModalities.inputModalities,
       outputModalities: localModalities.outputModalities,
       settings: clampLocalSettings(localSettings),
@@ -550,14 +585,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     const nextProviders = syncState.byokProviders.filter((p) => p.id !== id);
     const nextModels = syncState.models.filter((m) => m.customProviderId !== id);
     const patch: Partial<StudioSyncState> = { byokProviders: nextProviders, models: nextModels };
-    if (syncState.activeLyricsModelId && !nextModels.some((m) => m.id === syncState.activeLyricsModelId)) {
-      patch.activeLyricsModelId = nextModels.find((m) => m.capabilities.includes('lyrics'))?.id || null;
+    if (syncState.activeLyricsModelId && !getModelsForRole(nextModels, 'lyrics').some((m) => m.id === syncState.activeLyricsModelId)) {
+      patch.activeLyricsModelId = getModelsForRole(nextModels, 'lyrics')[0]?.id || null;
     }
-    if (syncState.activeStyleModelId && !nextModels.some((m) => m.id === syncState.activeStyleModelId)) {
-      patch.activeStyleModelId = nextModels.find((m) => m.capabilities.includes('style'))?.id || null;
+    if (syncState.activeStyleModelId && !getModelsForRole(nextModels, 'style').some((m) => m.id === syncState.activeStyleModelId)) {
+      patch.activeStyleModelId = getModelsForRole(nextModels, 'style')[0]?.id || null;
     }
-    if (syncState.activeMusicModelId && !nextModels.some((m) => m.id === syncState.activeMusicModelId)) {
-      patch.activeMusicModelId = nextModels.find((m) => m.capabilities.includes('music'))?.id || null;
+    if (syncState.activeMusicModelId && !getModelsForRole(nextModels, 'music').some((m) => m.id === syncState.activeMusicModelId)) {
+      patch.activeMusicModelId = getModelsForRole(nextModels, 'music')[0]?.id || null;
     }
     onUpdateSyncState(patch);
   };
@@ -569,24 +604,42 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     const selectedId = overrideSelectedId || providerSelectedModel[group.key] || group.models[0]?.id;
     const modelObj = group.models.find((m) => m.id === selectedId) || group.models[0];
     if (!modelObj) return;
-    const caps = providerSelectedCaps[group.key] || group.defaultCaps;
-    if (caps.length === 0) {
-      setByokError('Select at least one capability before adding a model.');
-      return;
-    }
-
+    const groupProto =
+      group.customProvider?.protocol === 'acestep-api'
+        ? 'acestep'
+        : group.customProvider?.protocol;
     const resolvedGroupModalities = resolveModelModalities(
       modelObj.inputModalities,
       modelObj.outputModalities,
       modelObj.id,
       {
         providerId: group.vaultProviderId,
-        protocol:
-          group.customProvider?.protocol === 'acestep-api'
-            ? 'acestep'
-            : group.customProvider?.protocol,
+        protocol: groupProto,
       }
     );
+    const compatibleGroupCaps = getCompatibleRoles(
+      {
+        id: modelObj.id,
+        inputModalities: resolvedGroupModalities.inputModalities,
+        outputModalities: resolvedGroupModalities.outputModalities,
+      },
+      {
+        providerId: group.vaultProviderId,
+        protocol: groupProto,
+      }
+    );
+    if (compatibleGroupCaps.length === 0) {
+      setByokError(
+        `${modelObj.name} only outputs ${formatModalityList(resolvedGroupModalities.outputModalities)} and cannot be assigned to Lyrics, Style, or Music.`
+      );
+      return;
+    }
+    const rawCaps = providerSelectedCaps[group.key] || group.defaultCaps;
+    const caps = rawCaps.filter((c) => compatibleGroupCaps.includes(c));
+    if (caps.length === 0) {
+      setByokError('Select at least one compatible capability before adding a model.');
+      return;
+    }
 
     let entry: SyncModelEntry;
     if (group.kind === 'custom-byok' && group.customProvider) {
@@ -655,13 +708,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     const nextModels = syncState.models.filter((m) => m.id !== id);
     const patch: Partial<StudioSyncState> = { models: nextModels };
     if (syncState.activeLyricsModelId === id) {
-      patch.activeLyricsModelId = nextModels.find((m) => m.capabilities.includes('lyrics'))?.id || null;
+      patch.activeLyricsModelId = getModelsForRole(nextModels, 'lyrics')[0]?.id || null;
     }
     if (syncState.activeStyleModelId === id) {
-      patch.activeStyleModelId = nextModels.find((m) => m.capabilities.includes('style'))?.id || null;
+      patch.activeStyleModelId = getModelsForRole(nextModels, 'style')[0]?.id || null;
     }
     if (syncState.activeMusicModelId === id) {
-      patch.activeMusicModelId = nextModels.find((m) => m.capabilities.includes('music'))?.id || null;
+      patch.activeMusicModelId = getModelsForRole(nextModels, 'music')[0]?.id || null;
     }
     onUpdateSyncState(patch);
     if (editingSettingsId === id) setEditingSettingsId(null);
@@ -671,6 +724,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     onUpdateSyncState({
       models: syncState.models.map((m) => {
         if (m.id !== id) return m;
+        const allowed = getCompatibleRoles(m, {
+          providerId: m.byokProviderId,
+          protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
+        });
+        if (!allowed.includes(cap)) return m;
         const has = m.capabilities.includes(cap);
         if (has && m.capabilities.length === 1) return m;
         return {
@@ -743,11 +801,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
       const conn = nextVault.connections.find((c) => c.providerId === vaultProviderId);
       const pMeta = nextVault.providers.find((p) => p.id === vaultProviderId);
-      if (conn && conn.models.length > 0 && (!byokVault.serverGeminiConfigured || activeAiModel.providerId === 'server-gemini')) {
+      const firstCompatible = conn?.models.find((m) =>
+        isModelCompatibleWithRole(m, 'compose', {
+          providerId: vaultProviderId,
+          protocol: pMeta?.protocol,
+        })
+      );
+      if (firstCompatible && (!byokVault.serverGeminiConfigured || activeAiModel.providerId === 'server-gemini')) {
         onSelectActiveAiModel({
           providerId: vaultProviderId,
-          modelId: conn.models[0].id,
-          label: `${pMeta?.name || vaultProviderId} · ${conn.models[0].name}`,
+          modelId: firstCompatible.id,
+          label: `${pMeta?.name || vaultProviderId} · ${firstCompatible.name}`,
+          inputModalities: firstCompatible.inputModalities,
+          outputModalities: firstCompatible.outputModalities,
         });
       }
 
@@ -1279,9 +1345,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                           value={effectiveLocalValue}
                           disabled={filteredLocalDiscovered.length === 0}
                           onChange={(e) => {
-                            setLocalModelId(e.target.value);
-                            const match = filteredLocalDiscovered.find((d) => d.id === e.target.value);
-                            if (match) setLocalDisplayName(match.name);
+                            const nextId = e.target.value;
+                            setLocalModelId(nextId);
+                            const match = filteredLocalDiscovered.find((d) => d.id === nextId);
+                            if (match) {
+                              setLocalDisplayName(match.name);
+                              const roles = getCompatibleRoles(match, { protocol: localProto });
+                              if (roles.length > 0) {
+                                setLocalCaps((prev) => {
+                                  const valid = prev.filter((c) => roles.includes(c));
+                                  return valid.length > 0
+                                    ? valid
+                                    : roles.includes('music')
+                                      ? ['music']
+                                      : ['lyrics', 'style'];
+                                });
+                              }
+                            }
                           }}
                           className="w-full rounded-md border border-emerald-500/40 bg-[#0B0D11] px-3 py-2 font-mono text-xs text-[#E6E9EF] outline-none disabled:opacity-50"
                         >
@@ -1340,29 +1420,56 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
                   <div className="space-y-1.5">
                     <span className="block text-xs font-medium text-[#C5CCD8]">Capabilities</span>
-                    <div className="flex flex-wrap gap-2">
-                      {(['lyrics', 'style', 'music'] as SyncCapability[]).map((cap) => {
-                        const active = localCaps.includes(cap);
+                    {(() => {
+                      const localProto = localProtocol === 'acestep-api' ? 'acestep' : localProtocol;
+                      const matchedLocal = localDiscovered.find((d) => d.id === localModelId.trim());
+                      const draftMod = resolveModelModalities(
+                        matchedLocal?.inputModalities,
+                        matchedLocal?.outputModalities,
+                        localModelId.trim(),
+                        { protocol: localProto }
+                      );
+                      const allowedCaps = getCompatibleRoles(
+                        {
+                          id: localModelId.trim(),
+                          inputModalities: draftMod.inputModalities,
+                          outputModalities: draftMod.outputModalities,
+                        },
+                        { protocol: localProto }
+                      );
+                      if (allowedCaps.length === 0) {
                         return (
-                          <button
-                            key={cap}
-                            type="button"
-                            onClick={() =>
-                              setLocalCaps((prev) =>
-                                prev.includes(cap) ? prev.filter((c) => c !== cap) : [...prev, cap]
-                              )
-                            }
-                            className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                              active
-                                ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
-                                : 'border-[#2C3546] bg-[#0B0D11] text-[#8B95A7] hover:text-[#E6E9EF]'
-                            }`}
-                          >
-                            {CAP_LABELS[cap]}
-                          </button>
+                          <p className="text-[11px] text-[#7F8B9F]">
+                            This model only outputs {formatModalityList(draftMod.outputModalities)} and cannot be assigned to Lyrics, Style, or Music.
+                          </p>
                         );
-                      })}
-                    </div>
+                      }
+                      return (
+                        <div className="flex flex-wrap gap-2">
+                          {allowedCaps.map((cap) => {
+                            const active = localCaps.includes(cap);
+                            return (
+                              <button
+                                key={cap}
+                                type="button"
+                                onClick={() =>
+                                  setLocalCaps((prev) =>
+                                    prev.includes(cap) ? prev.filter((c) => c !== cap) : [...prev, cap]
+                                  )
+                                }
+                                className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                                  active
+                                    ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                                    : 'border-[#2C3546] bg-[#0B0D11] text-[#8B95A7] hover:text-[#E6E9EF]'
+                                }`}
+                              >
+                                {CAP_LABELS[cap]}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -1629,51 +1736,78 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                                 filteredGroupModels.find((m) => m.id === selectedModel) ||
                                 filteredGroupModels[0];
                               if (!currentModelObj) return null;
+                              const resolvedMod = resolveModelModalities(
+                                currentModelObj.inputModalities,
+                                currentModelObj.outputModalities,
+                                currentModelObj.id,
+                                {
+                                  providerId: group.vaultProviderId,
+                                  protocol: groupProto,
+                                }
+                              );
+                              const allowedGroupCaps = getCompatibleRoles(
+                                {
+                                  id: currentModelObj.id,
+                                  inputModalities: resolvedMod.inputModalities,
+                                  outputModalities: resolvedMod.outputModalities,
+                                },
+                                {
+                                  providerId: group.vaultProviderId,
+                                  protocol: groupProto,
+                                }
+                              );
                               return (
-                                <div className="font-mono text-[10px] text-[#8B95A7] tabular-nums truncate">
-                                  {formatModalityIoVerbose(
-                                    currentModelObj.inputModalities,
-                                    currentModelObj.outputModalities,
-                                    currentModelObj.id,
-                                    {
-                                      providerId: group.vaultProviderId,
-                                      protocol: groupProto,
-                                    }
-                                  )}
-                                  {currentModelObj.contextLength
-                                    ? ` · ${Math.round(currentModelObj.contextLength / 1000)}k ctx`
-                                    : ''}
-                                </div>
+                                <>
+                                  <div className="font-mono text-[10px] text-[#8B95A7] tabular-nums truncate">
+                                    {formatModalityIoVerbose(
+                                      resolvedMod.inputModalities,
+                                      resolvedMod.outputModalities,
+                                      currentModelObj.id,
+                                      {
+                                        providerId: group.vaultProviderId,
+                                        protocol: groupProto,
+                                      }
+                                    )}
+                                    {currentModelObj.contextLength
+                                      ? ` · ${Math.round(currentModelObj.contextLength / 1000)}k ctx`
+                                      : ''}
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    {allowedGroupCaps.length === 0 ? (
+                                      <span className="text-[11px] text-[#7F8B9F]">
+                                        No compatible studio roles ({formatModalityList(resolvedMod.outputModalities)} out only)
+                                      </span>
+                                    ) : (
+                                      allowedGroupCaps.map((cap) => {
+                                        const active = selectedCaps.includes(cap);
+                                        return (
+                                          <button
+                                            key={cap}
+                                            type="button"
+                                            onClick={() =>
+                                              setProviderSelectedCaps((prev) => {
+                                                const current = prev[group.key] || group.defaultCaps;
+                                                const next = current.includes(cap)
+                                                  ? current.filter((c) => c !== cap)
+                                                  : [...current, cap];
+                                                return { ...prev, [group.key]: next };
+                                              })
+                                            }
+                                            className={`rounded border px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                                              active
+                                                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                                                : 'border-[#252C3B] bg-[#0B0D11] text-[#7F8B9F] hover:text-[#D5DAE3]'
+                                            }`}
+                                          >
+                                            {CAP_LABELS[cap]}
+                                          </button>
+                                        );
+                                      })
+                                    )}
+                                  </div>
+                                </>
                               );
                             })()}
-
-                            <div className="flex items-center gap-2">
-                              {(['lyrics', 'style', 'music'] as SyncCapability[]).map((cap) => {
-                                const active = selectedCaps.includes(cap);
-                                return (
-                                  <button
-                                    key={cap}
-                                    type="button"
-                                    onClick={() =>
-                                      setProviderSelectedCaps((prev) => {
-                                        const current = prev[group.key] || group.defaultCaps;
-                                        const next = current.includes(cap)
-                                          ? current.filter((c) => c !== cap)
-                                          : [...current, cap];
-                                        return { ...prev, [group.key]: next };
-                                      })
-                                    }
-                                    className={`rounded border px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                                      active
-                                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-                                        : 'border-[#252C3B] bg-[#0B0D11] text-[#7F8B9F] hover:text-[#D5DAE3]'
-                                    }`}
-                                  >
-                                    {CAP_LABELS[cap]}
-                                  </button>
-                                );
-                              })}
-                            </div>
                           </div>
                         );
                       })}
@@ -1710,7 +1844,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   const currentVal =
                     syncState[key] === '__auto__' && allowAuto
                       ? '__auto__'
-                      : syncState[key] || list[0]?.id || (allowAuto ? '__auto__' : '');
+                      : list.some((m) => m.id === syncState[key])
+                        ? syncState[key] || ''
+                        : list[0]?.id || (allowAuto ? '__auto__' : '');
                   return (
                     <label key={key} className="space-y-1.5 text-xs">
                       <span className="block font-medium text-[#C5CCD8]">{label}</span>
@@ -1826,15 +1962,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     const filteredConnections = byokVault.connections
                       .map((conn) => {
                         const meta = byokVault.providers.find((p) => p.id === conn.providerId);
-                        const models = conn.models.filter((m) =>
-                          matchesModelFilter(
-                            {
-                              ...m,
-                              providerName: meta?.name || conn.providerId,
-                            },
-                            { query: composeRoleQuery, modality: composeRoleModality },
-                            { providerId: conn.providerId, protocol: meta?.protocol }
-                          )
+                        const models = conn.models.filter(
+                          (m) =>
+                            isModelCompatibleWithRole(m, 'compose', {
+                              providerId: conn.providerId,
+                              protocol: meta?.protocol,
+                            }) &&
+                            matchesModelFilter(
+                              {
+                                ...m,
+                                providerName: meta?.name || conn.providerId,
+                              },
+                              { query: composeRoleQuery, modality: composeRoleModality },
+                              { providerId: conn.providerId, protocol: meta?.protocol }
+                            )
                         );
                         return { conn, meta, models };
                       })
@@ -2044,23 +2185,45 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                               </td>
                               <td className="px-4 py-3.5 align-middle">
                                 <div className="flex items-center gap-1.5">
-                                  {(['lyrics', 'style', 'music'] as SyncCapability[]).map((cap) => {
-                                    const active = m.capabilities.includes(cap);
-                                    return (
-                                      <button
-                                        key={cap}
-                                        type="button"
-                                        onClick={() => handleToggleModelCap(m.id, cap)}
-                                        className={`rounded border px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                                          active
-                                            ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-                                            : 'border-[#252C3B] bg-[#0B0D11] text-[#6E7A8F] hover:text-[#C5CCD8]'
-                                        }`}
-                                      >
-                                        {CAP_LABELS[cap]}
-                                      </button>
-                                    );
-                                  })}
+                                  {(() => {
+                                    const allowedCaps = getCompatibleRoles(m, {
+                                      providerId: m.byokProviderId,
+                                      protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
+                                    });
+                                    if (allowedCaps.length === 0) {
+                                      const mod = resolveModelModalities(
+                                        m.inputModalities,
+                                        m.outputModalities,
+                                        m.modelId,
+                                        {
+                                          providerId: m.byokProviderId,
+                                          protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
+                                        }
+                                      );
+                                      return (
+                                        <span className="text-[11px] text-[#6E7A8F]">
+                                          {formatModalityList(mod.outputModalities)} out only
+                                        </span>
+                                      );
+                                    }
+                                    return allowedCaps.map((cap) => {
+                                      const active = m.capabilities.includes(cap);
+                                      return (
+                                        <button
+                                          key={cap}
+                                          type="button"
+                                          onClick={() => handleToggleModelCap(m.id, cap)}
+                                          className={`rounded border px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                                            active
+                                              ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                                              : 'border-[#252C3B] bg-[#0B0D11] text-[#6E7A8F] hover:text-[#C5CCD8]'
+                                          }`}
+                                        >
+                                          {CAP_LABELS[cap]}
+                                        </button>
+                                      );
+                                    });
+                                  })()}
                                 </div>
                               </td>
                               <td className="px-4 py-3.5 align-middle text-right font-mono text-[11px] text-[#9AA6BA] tabular-nums whitespace-nowrap">

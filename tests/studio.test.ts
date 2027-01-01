@@ -53,9 +53,14 @@ import {
 import { DEFAULT_STUDIO_PREFERENCES } from '../src/types/library.ts';
 import {
   DEFAULT_STUDIO_SYNC_STATE,
+  getModelsForRole,
   rankMusicAutoCandidates,
   type SyncModelEntry,
 } from '../src/types/studioSync.ts';
+import {
+  getCompatibleRoles,
+  isModelCompatibleWithRole,
+} from '../src/utils/modelModalities.ts';
 import {
   AUTO_ROUTER_SELECTION,
   SERVER_GEMINI_SELECTION,
@@ -1344,5 +1349,177 @@ test('Music Auto-Route maps audio task capabilities and ranks ACE-Step candidate
   assert.deepEqual(
     coverOrder.map((m) => m.id),
     ['cloud-base']
+  );
+});
+
+test('Role compatibility filtering hides models without the required output modality', () => {
+  const textOnly = { id: 'llama-3.3-70b', inputModalities: ['text'] as const, outputModalities: ['text'] as const };
+  const audioOnly = { id: 'acestep-v15-xl-turbo', inputModalities: ['text'] as const, outputModalities: ['audio'] as const };
+  const omni = { id: 'gpt-4o-audio-preview', inputModalities: ['text', 'audio'] as const, outputModalities: ['text', 'audio'] as const };
+  const imageOnly = { id: 'dall-e-3', inputModalities: ['text'] as const, outputModalities: ['image'] as const };
+  const videoOnly = { id: 'veo-2.0', inputModalities: ['text'] as const, outputModalities: ['video'] as const };
+
+  assert.equal(isModelCompatibleWithRole(textOnly, 'lyrics'), true);
+  assert.equal(isModelCompatibleWithRole(textOnly, 'style'), true);
+  assert.equal(isModelCompatibleWithRole(textOnly, 'compose'), true);
+  assert.equal(isModelCompatibleWithRole(textOnly, 'music'), false);
+
+  assert.equal(isModelCompatibleWithRole(audioOnly, 'music'), true);
+  assert.equal(isModelCompatibleWithRole(audioOnly, 'lyrics'), false);
+  assert.equal(isModelCompatibleWithRole(audioOnly, 'style'), false);
+  assert.equal(isModelCompatibleWithRole(audioOnly, 'compose'), false);
+
+  assert.equal(isModelCompatibleWithRole(omni, 'lyrics'), true);
+  assert.equal(isModelCompatibleWithRole(omni, 'music'), true);
+
+  for (const role of ['lyrics', 'style', 'compose', 'music'] as const) {
+    assert.equal(isModelCompatibleWithRole(imageOnly, role), false);
+    assert.equal(isModelCompatibleWithRole(videoOnly, role), false);
+  }
+
+  assert.deepEqual(getCompatibleRoles(textOnly), ['lyrics', 'style']);
+  assert.deepEqual(getCompatibleRoles(audioOnly), ['music']);
+  assert.deepEqual(getCompatibleRoles(omni), ['lyrics', 'style', 'music']);
+  assert.deepEqual(getCompatibleRoles(imageOnly), []);
+
+  // Even if an incompatible capability tag was mistakenly stored, getModelsForRole filters it out
+  const roster: SyncModelEntry[] = [
+    {
+      id: 'm-text-mistagged',
+      name: 'Llama mistagged as music',
+      modelId: 'llama-3.3-70b',
+      source: 'local',
+      protocol: 'ollama',
+      capabilities: ['lyrics', 'style', 'music'],
+      inputModalities: ['text'],
+      outputModalities: ['text'],
+      addedAt: 1000,
+    },
+    {
+      id: 'm-audio-mistagged',
+      name: 'ACE-Step mistagged as lyrics',
+      modelId: 'acestep-v15-xl-turbo',
+      source: 'local',
+      protocol: 'acestep-api',
+      endpointUrl: 'http://127.0.0.1:8001',
+      capabilities: ['lyrics', 'style', 'music'],
+      inputModalities: ['text'],
+      outputModalities: ['audio'],
+      addedAt: 1000,
+    },
+    {
+      id: 'm-omni',
+      name: 'Omni',
+      modelId: 'gpt-4o-audio-preview',
+      source: 'byok',
+      protocol: 'byok-proxy',
+      capabilities: ['lyrics', 'style', 'music'],
+      inputModalities: ['text', 'audio'],
+      outputModalities: ['text', 'audio'],
+      addedAt: 1000,
+    },
+    {
+      id: 'm-text-acestep-protocol',
+      name: 'Text output on acestep protocol',
+      modelId: 'custom-text-model',
+      source: 'local',
+      protocol: 'acestep-api',
+      endpointUrl: 'http://127.0.0.1:8002',
+      capabilities: ['music'],
+      inputModalities: ['text'],
+      outputModalities: ['text'],
+      addedAt: 1000,
+    },
+  ];
+
+  assert.deepEqual(
+    getModelsForRole(roster, 'music').map((m) => m.id),
+    ['m-audio-mistagged', 'm-omni']
+  );
+  assert.deepEqual(
+    getModelsForRole(roster, 'lyrics').map((m) => m.id),
+    ['m-text-mistagged', 'm-omni']
+  );
+  assert.deepEqual(
+    getModelsForRole(roster, 'style').map((m) => m.id),
+    ['m-text-mistagged', 'm-omni']
+  );
+  assert.deepEqual(
+    rankMusicAutoCandidates(roster, () => true, false).map((m) => m.id),
+    ['m-audio-mistagged']
+  );
+
+  // Vault selections for compose/lyrics hide non-text-output models and omit Auto-Route when none are compatible
+  const mediaOnlyVault = {
+    providers: [
+      {
+        id: 'openai' as const,
+        name: 'OpenAI',
+        protocol: 'openai' as const,
+        baseUrl: 'https://api.openai.com/v1',
+        docsUrl: 'https://platform.openai.com',
+        keyHint: 'sk-...',
+        description: 'OpenAI',
+      },
+    ],
+    connections: [
+      {
+        providerId: 'openai' as const,
+        keyPreview: 'sk-***',
+        modelCount: 2,
+        connectedAt: 1000,
+        models: [
+          {
+            id: 'dall-e-3',
+            name: 'DALL-E 3',
+            providerId: 'openai' as const,
+            inputModalities: ['text'] as ('text')[],
+            outputModalities: ['image'] as ('image')[],
+          },
+          {
+            id: 'tts-1',
+            name: 'TTS 1',
+            providerId: 'openai' as const,
+            inputModalities: ['text'] as ('text')[],
+            outputModalities: ['audio'] as ('audio')[],
+          },
+        ],
+      },
+    ],
+    serverGeminiConfigured: false,
+  };
+  assert.deepEqual(getAvailableModelSelections(mediaOnlyVault, 'compose'), []);
+  assert.deepEqual(getAvailableModelSelections(mediaOnlyVault, 'lyrics'), []);
+  assert.deepEqual(
+    getAvailableModelSelections(mediaOnlyVault, 'music').map((s) => s.modelId),
+    ['tts-1']
+  );
+
+  const mixedVault = {
+    ...mediaOnlyVault,
+    connections: [
+      {
+        ...mediaOnlyVault.connections[0],
+        modelCount: 3,
+        models: [
+          ...mediaOnlyVault.connections[0].models,
+          {
+            id: 'gpt-4o',
+            name: 'GPT-4o',
+            providerId: 'openai' as const,
+            inputModalities: ['text', 'image'] as ('text' | 'image')[],
+            outputModalities: ['text'] as ('text')[],
+          },
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(
+    getAvailableModelSelections(mixedVault, 'compose').map((s) => s.modelId),
+    ['auto', 'gpt-4o']
+  );
+  assert.deepEqual(
+    getAvailableModelSelections(mixedVault, 'lyrics').map((s) => s.modelId),
+    ['auto', 'gpt-4o']
   );
 });

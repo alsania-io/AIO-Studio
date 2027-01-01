@@ -726,3 +726,41 @@ export function summarizeAvailableModalities<T extends FilterableModelLike>(
   return { total: models.length, counts };
 }
 
+export type ModelRole = 'lyrics' | 'style' | 'music' | 'compose';
+export type SyncRole = 'lyrics' | 'style' | 'music';
+
+export function getRequiredOutputModalityForRole(role: ModelRole): ModelModality {
+  return role === 'music' ? 'audio' : 'text';
+}
+
+export function isModelCompatibleWithRole(
+  model: FilterableModelLike,
+  role: ModelRole,
+  context?: ModalityDetectionContext,
+): boolean {
+  const effectiveId = model.modelId || model.id || '';
+  const resolved = resolveModelModalities(
+    model.inputModalities,
+    model.outputModalities,
+    effectiveId,
+    context,
+  );
+  const required = getRequiredOutputModalityForRole(role);
+  return resolved.outputModalities.includes(required);
+}
+
+export function getCompatibleRoles(
+  model: FilterableModelLike,
+  context?: ModalityDetectionContext,
+): SyncRole[] {
+  const roles: SyncRole[] = [];
+  if (isModelCompatibleWithRole(model, 'lyrics', context)) {
+    roles.push('lyrics', 'style');
+  }
+  if (isModelCompatibleWithRole(model, 'music', context)) {
+    roles.push('music');
+  }
+  return roles;
+}
+
+

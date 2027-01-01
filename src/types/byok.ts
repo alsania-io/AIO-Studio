@@ -1,4 +1,9 @@
-import { resolveModelModalities, type ModelModality } from '../utils/modelModalities';
+import {
+  isModelCompatibleWithRole,
+  resolveModelModalities,
+  type ModelModality,
+  type ModelRole,
+} from '../utils/modelModalities';
 
 export type ByokProviderId =
   | 'openai'
@@ -70,16 +75,27 @@ export const SERVER_GEMINI_SELECTION: ActiveAiModelSelection = {
 };
 
 export function getAvailableModelSelections(
-  vault: ByokVaultState
+  vault: ByokVaultState,
+  role: ModelRole = 'compose'
 ): ActiveAiModelSelection[] {
-  const list: ActiveAiModelSelection[] = [];
-  if (vault.serverGeminiConfigured || vault.connections.length > 0) {
-    list.push(AUTO_ROUTER_SELECTION);
-  }
-  if (vault.serverGeminiConfigured) {
-    list.push(SERVER_GEMINI_SELECTION);
-  }
   const metaMap = new Map(vault.providers.map((p) => [p.id, p]));
+  const providerSelections: ActiveAiModelSelection[] = [];
+
+  if (
+    vault.serverGeminiConfigured &&
+    isModelCompatibleWithRole(
+      {
+        id: SERVER_GEMINI_SELECTION.modelId,
+        inputModalities: SERVER_GEMINI_SELECTION.inputModalities,
+        outputModalities: SERVER_GEMINI_SELECTION.outputModalities,
+      },
+      role,
+      { providerId: 'gemini' }
+    )
+  ) {
+    providerSelections.push(SERVER_GEMINI_SELECTION);
+  }
+
   for (const conn of vault.connections) {
     const meta = metaMap.get(conn.providerId);
     const providerName = meta?.name || conn.providerId;
@@ -88,7 +104,20 @@ export function getAvailableModelSelections(
         providerId: conn.providerId,
         protocol: meta?.protocol,
       });
-      list.push({
+      if (
+        !isModelCompatibleWithRole(
+          {
+            id: m.id,
+            inputModalities: modalities.inputModalities,
+            outputModalities: modalities.outputModalities,
+          },
+          role,
+          { providerId: conn.providerId, protocol: meta?.protocol }
+        )
+      ) {
+        continue;
+      }
+      providerSelections.push({
         providerId: conn.providerId,
         modelId: m.id,
         label: `${providerName} · ${m.name}`,
@@ -97,5 +126,23 @@ export function getAvailableModelSelections(
       });
     }
   }
-  return list;
+
+  if (providerSelections.length === 0) {
+    return [];
+  }
+
+  return [
+    ...(isModelCompatibleWithRole(
+      {
+        id: AUTO_ROUTER_SELECTION.modelId,
+        inputModalities: AUTO_ROUTER_SELECTION.inputModalities,
+        outputModalities: AUTO_ROUTER_SELECTION.outputModalities,
+      },
+      role,
+      { providerId: 'auto' }
+    )
+      ? [AUTO_ROUTER_SELECTION]
+      : []),
+    ...providerSelections,
+  ];
 }

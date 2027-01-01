@@ -1,6 +1,7 @@
 import { ByokProviderId } from './byok';
 import {
   extractModalitiesFromPayload,
+  isModelCompatibleWithRole,
   resolveModelModalities,
   sanitizeModalityList,
   type ModelModality,
@@ -546,17 +547,29 @@ export function extractAudioUrlFromResponse(payload: unknown, baseUrl: string): 
   return null;
 }
 
+export function getModelsForRole(
+  models: SyncModelEntry[],
+  role: SyncCapability
+): SyncModelEntry[] {
+  return models.filter((m) => {
+    if (!m.capabilities.includes(role)) return false;
+    return isModelCompatibleWithRole(m, role, {
+      providerId: m.byokProviderId,
+      protocol: m.protocol === 'acestep-api' ? 'acestep' : m.protocol,
+    });
+  });
+}
+
 /**
  * Ranks configured ACE-Step music generator entries for Auto-Route by Capability,
- * filtering out entries missing required runtime credentials or endpoint URLs.
+ * filtering out entries incompatible with audio output or missing runtime credentials/URLs.
  */
 export function rankMusicAutoCandidates(
   models: SyncModelEntry[],
   hasTokenFn: (model: SyncModelEntry) => boolean,
   requireAudioInput = false
 ): SyncModelEntry[] {
-  const usable = models.filter((m) => {
-    if (!m.capabilities.includes('music')) return false;
+  const usable = getModelsForRole(models, 'music').filter((m) => {
     if (m.protocol !== 'acestep-api' || !m.endpointUrl) return false;
     if (m.requiresToken && !hasTokenFn(m)) return false;
     if (requireAudioInput && !(m.inputModalities || []).includes('audio')) return false;

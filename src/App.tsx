@@ -59,6 +59,7 @@ import {
 } from './types/byok';
 import {
   StudioSyncState,
+  getModelsForRole,
   loadStudioSyncState,
   providerTokenKey,
   saveStudioSyncState,
@@ -460,7 +461,7 @@ export default function App() {
         }
 
         if (latestVaultSnapshot && (!latestVaultSnapshot.serverGeminiConfigured || activeAiModel.providerId === 'server-gemini')) {
-          const available = getAvailableModelSelections(latestVaultSnapshot);
+          const available = getAvailableModelSelections(latestVaultSnapshot, 'compose');
           const nonServer = available.find(
             (s) => s.providerId !== 'server-gemini' && s.providerId !== 'auto'
           );
@@ -2190,9 +2191,8 @@ export default function App() {
 
   const hasConfiguredTextModel = useMemo(
     () =>
-      studioSyncState.models.some((m) => m.capabilities.includes('lyrics')) ||
-      byokVault.serverGeminiConfigured ||
-      byokVault.connections.length > 0,
+      getModelsForRole(studioSyncState.models, 'lyrics').length > 0 ||
+      getAvailableModelSelections(byokVault, 'compose').length > 0,
     [studioSyncState.models, byokVault]
   );
 

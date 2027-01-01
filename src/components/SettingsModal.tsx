@@ -27,7 +27,10 @@ import {
   ModelModalityFilter,
   formatModalityIoText,
   formatModalityIoVerbose,
+  formatModalityList,
+  isModelCompatibleWithRole,
   matchesModelFilter,
+  resolveModelModalities,
   summarizeAvailableModalities,
 } from '../utils/modelModalities';
 import { ModelFilterBar } from './ModelFilterBar';
@@ -76,7 +79,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [activeSelectDirection, setActiveSelectDirection] = useState<ModelModalityDirection>('any');
   const [error, setError] = useState<string | null>(null);
 
-  const allSelections = useMemo(() => getAvailableModelSelections(vault), [vault]);
+  const allSelections = useMemo(() => getAvailableModelSelections(vault, 'compose'), [vault]);
 
   const connectionMap = useMemo(() => {
     const map = new Map(vault.connections.map((c) => [c.providerId, c]));
@@ -124,14 +127,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setShowKey(false);
       setExpandedProvider(selectedProviderId);
 
-      // Automatically select the first model if nothing is configured yet
+      // Automatically select the first compatible text-output model if nothing is configured yet
       const conn = nextVault.connections.find((c) => c.providerId === selectedProviderId);
       const pMeta = nextVault.providers.find((p) => p.id === selectedProviderId);
-      if (conn && conn.models.length > 0 && (!vault.serverGeminiConfigured || activeModel.providerId === 'server-gemini')) {
+      const firstCompatible = conn?.models.find((m) =>
+        isModelCompatibleWithRole(m, 'compose', {
+          providerId: selectedProviderId,
+          protocol: pMeta?.protocol,
+        })
+      );
+      if (firstCompatible && (!vault.serverGeminiConfigured || activeModel.providerId === 'server-gemini')) {
         onSelectActiveModel({
           providerId: selectedProviderId,
-          modelId: conn.models[0].id,
-          label: `${pMeta?.name || selectedProviderId} · ${conn.models[0].name}`,
+          modelId: firstCompatible.id,
+          label: `${pMeta?.name || selectedProviderId} · ${firstCompatible.name}`,
+          inputModalities: firstCompatible.inputModalities,
+          outputModalities: firstCompatible.outputModalities,
         });
       }
 
@@ -339,12 +350,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   const filteredConnections = vault.connections
                     .map((conn) => {
                       const meta = vault.providers.find((p) => p.id === conn.providerId);
-                      const models = conn.models.filter((m) =>
-                        matchesModelFilter(
-                          { ...m, providerName: meta?.name || conn.providerId },
-                          activeCriteria,
-                          { providerId: conn.providerId, protocol: meta?.protocol }
-                        )
+                      const models = conn.models.filter(
+                        (m) =>
+                          isModelCompatibleWithRole(m, 'compose', {
+                            providerId: conn.providerId,
+                            protocol: meta?.protocol,
+                          }) &&
+                          matchesModelFilter(
+                            { ...m, providerName: meta?.name || conn.providerId },
+                            activeCriteria,
+                            { providerId: conn.providerId, protocol: meta?.protocol }
+                          )
                       );
                       return { conn, meta, models };
                     })
@@ -716,12 +732,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 const isActive =
                                   activeModel.providerId === provider.id &&
                                   activeModel.modelId === m.id;
-                                const modText = formatModalityIoVerbose(
+                                const isComposeCompatible = isModelCompatibleWithRole(m, 'compose', {
+                                  providerId: provider.id,
+                                  protocol: provider.protocol,
+                                });
+                                const resolvedMod = resolveModelModalities(
                                   m.inputModalities,
                                   m.outputModalities,
                                   m.id,
                                   { providerId: provider.id, protocol: provider.protocol }
                                 );
+                                const modText = formatModalityIoVerbose(
+                                  resolvedMod.inputModalities,
+                                  resolvedMod.outputModalities,
+                                  m.id,
+                                  { providerId: provider.id, protocol: provider.protocol }
+                                );
+                                if (!isComposeCompatible) {
+                                  return (
+                                    <div
+                                      key={m.id}
+                                      className="flex w-full items-center justify-between gap-2 rounded border border-transparent bg-[#0F141D] px-2.5 py-1.5 text-left text-[11px] text-[#7F8B9F]"
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="truncate font-medium text-[#9AA6BA]">{m.name}</div>
+                                        <div className="truncate font-mono text-[9px] text-[#6E7A8F] tabular-nums">
+                                          {m.name !== m.id ? `${m.id} · ` : ''}
+                                          {modText}
+                                          {m.contextLength ? ` · ${Math.round(m.contextLength / 1000)}k` : ''}
+                                        </div>
+                                      </div>
+                                      <span className="shrink-0 font-mono text-[9px] text-[#6E7A8F] whitespace-nowrap">
+                                        {formatModalityList(resolvedMod.outputModalities)} out only
+                                      </span>
+                                    </div>
+                                  );
+                                }
                                 return (
                                   <button
                                     key={m.id}
@@ -730,8 +776,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                         providerId: provider.id,
                                         modelId: m.id,
                                         label: `${provider.name} · ${m.name}`,
-                                        inputModalities: m.inputModalities,
-                                        outputModalities: m.outputModalities,
+                                        inputModalities: resolvedMod.inputModalities,
+                                        outputModalities: resolvedMod.outputModalities,
                                       });
                                       onNotify(`Active AI model set to ${provider.name} · ${m.name}.`);
                                     }}

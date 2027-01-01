@@ -9,6 +9,7 @@ import { chordSymbolToMidi, generateId } from './music';
 import {
   StudioSyncState,
   SyncModelEntry,
+  getModelsForRole,
   normalizeBaseForOpenAi,
   providerTokenKey,
 } from '../types/studioSync';
@@ -242,11 +243,12 @@ function createStarterProjectStructure(options: {
 
 function findConfiguredLyricsModel(syncState?: StudioSyncState): SyncModelEntry | null {
   if (!syncState) return null;
+  const compatible = getModelsForRole(syncState.models, 'lyrics');
   if (syncState.activeLyricsModelId) {
-    const active = syncState.models.find((m) => m.id === syncState.activeLyricsModelId);
+    const active = compatible.find((m) => m.id === syncState.activeLyricsModelId);
     if (active) return active;
   }
-  return syncState.models.find((m) => m.capabilities.includes('lyrics')) || null;
+  return compatible[0] || null;
 }
 
 async function tryDraftLyricsWithModel(

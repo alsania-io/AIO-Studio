@@ -100,7 +100,10 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
     return arr;
   }, []);
 
-  const lyricModelOptions = useMemo(() => getAvailableModelSelections(byokVault), [byokVault]);
+  const lyricModelOptions = useMemo(
+    () => getAvailableModelSelections(byokVault, 'lyrics'),
+    [byokVault]
+  );
 
   if (!track || !clip) {
     return (
@@ -538,7 +541,13 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
               {lyricModelOptions.length > 0 ? (
                 <select
                   aria-label="Lyrics AI model"
-                  value={`${activeModel.providerId}::${activeModel.modelId}`}
+                  value={
+                    lyricModelOptions.some(
+                      (o) => `${o.providerId}::${o.modelId}` === `${activeModel.providerId}::${activeModel.modelId}`
+                    )
+                      ? `${activeModel.providerId}::${activeModel.modelId}`
+                      : `${lyricModelOptions[0].providerId}::${lyricModelOptions[0].modelId}`
+                  }
                   onChange={(e) => {
                     const found = lyricModelOptions.find(
                       (o) => `${o.providerId}::${o.modelId}` === e.target.value
