@@ -1,0 +1,17 @@
+{
+  "name": "aio-studio-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tray-friendly Electron desktop wrapper for AIO Studio (local loopback server, zero terminal needed for end users).",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist:linux": "electron-builder --config electron-builder.yml --linux AppImage deb",
+    "dist:mac": "electron-builder --config electron-builder.yml --mac dmg",
+    "dist:win": "electron-builder --config electron-builder.yml --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.0"
+  }
+}

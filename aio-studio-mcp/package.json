@@ -1,0 +1,15 @@
+{
+  "name": "@alsania-io/aio-studio-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency stdio MCP for AIO Studio project editing, lyric toolkit, MIDI, and live HTTP API.",
+  "bin": {
+    "aio-studio-mcp": "./src/server.js"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test tests/handlers.test.js",
+    "vendor": "bash scripts/vendor.sh"
+  }
+}

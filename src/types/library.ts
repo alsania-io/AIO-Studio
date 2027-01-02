@@ -94,6 +94,7 @@ export interface StudioPreferences {
   reducedMotion: boolean;
   secretStoreAutoLockMinutes: 0 | 5 | 15 | 30 | 60;
   secretStoreClearOnLock: boolean;
+  tutorialDismissed: boolean;
 }
 
 export const DEFAULT_LIBRARY_META: LibraryMeta = {
@@ -115,6 +116,7 @@ export const DEFAULT_STUDIO_PREFERENCES: StudioPreferences = {
   reducedMotion: false,
   secretStoreAutoLockMinutes: 15,
   secretStoreClearOnLock: true,
+  tutorialDismissed: false,
 };
 
 export interface MissingAudioClipInfo {
@@ -534,6 +536,10 @@ export function loadPreferences(): StudioPreferences {
         typeof parsed.secretStoreClearOnLock === 'boolean'
           ? parsed.secretStoreClearOnLock
           : DEFAULT_STUDIO_PREFERENCES.secretStoreClearOnLock,
+      tutorialDismissed:
+        typeof parsed.tutorialDismissed === 'boolean'
+          ? parsed.tutorialDismissed
+          : DEFAULT_STUDIO_PREFERENCES.tutorialDismissed,
     };
   } catch {
     return { ...DEFAULT_STUDIO_PREFERENCES };

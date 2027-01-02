@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -59,8 +59,11 @@ import {
   summarizeAvailableModalities,
 } from '../utils/modelModalities';
 import { ModelFilterBar } from './ModelFilterBar';
+import { RoleSkillsPanel } from './RoleSkillsPanel';
 import { SettingsExtraPanels, SettingsExtraPanelsProps } from './SettingsExtraPanels';
 import { SecretStorePanel, SecretStorePanelProps } from './SecretStorePanel';
+import { HelpGuidePanel } from './HelpGuidePanel';
+import { GuideActionLink } from '../data/projectGuide';
 import { UpsertSecretInput } from '../types/secretStore';
 
 interface SettingsPageProps {
@@ -84,7 +87,9 @@ interface SettingsPageProps {
   secretStore: Omit<SecretStorePanelProps, 'providers' | 'customProviders' | 'prefs' | 'onUpdatePrefs' | 'onNotify'> & {
     onQuickSaveSecret: (input: UpsertSecretInput) => Promise<void>;
   };
-  initialCategory?: 'models' | 'secrets' | 'workspace' | 'audio' | 'accounts' | 'data';
+  onReplayTutorial?: () => void;
+  onNavigateGuide?: (target: GuideActionLink['target']) => void;
+  initialCategory?: 'models' | 'secrets' | 'workspace' | 'audio' | 'accounts' | 'data' | 'help';
 }
 
 const LOCAL_PROTOCOL_DEFAULTS: Record<Exclude<SyncProtocol, 'byok-proxy'>, string> = {
@@ -128,9 +133,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onNotify,
   extraPanels,
   secretStore,
+  onReplayTutorial,
+  onNavigateGuide,
   initialCategory = 'models',
 }) => {
-  const [section, setSection] = useState<'models' | 'secrets' | 'workspace' | 'audio' | 'accounts' | 'data'>(initialCategory);
+  const [section, setSection] = useState<'models' | 'secrets' | 'workspace' | 'audio' | 'accounts' | 'data' | 'help'>(initialCategory);
+  useEffect(() => {
+    setSection(initialCategory);
+  }, [initialCategory]);
   const [settingsSearch, setSettingsSearch] = useState('');
   const [saveCustomKeyToStore, setSaveCustomKeyToStore] = useState(true);
   const [saveVaultKeyToStore, setSaveVaultKeyToStore] = useState(true);
@@ -175,6 +185,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [vaultSearch, setVaultSearch] = useState('');
   const [vaultModality, setVaultModality] = useState<ModelModalityFilter>('all');
   const [vaultDirection, setVaultDirection] = useState<ModelModalityDirection>('any');
+  const [vaultProviderQuery, setVaultProviderQuery] = useState('');
+  const [vaultProviderScope, setVaultProviderScope] = useState<'all' | 'connected'>('all');
   const [vaultError, setVaultError] = useState<string | null>(null);
 
   // --- Connected Model Roster & Provider Dropdown Filters ---
@@ -205,6 +217,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   );
   const selectedVaultMeta =
     byokVault.providers.find((p) => p.id === vaultProviderId) || byokVault.providers[0] || null;
+  const filteredVaultProviders = useMemo(() => {
+    const q = vaultProviderQuery.trim().toLowerCase();
+    return [...byokVault.providers]
+      .filter((p) => {
+        if (vaultProviderScope === 'connected' && !connectionMap.has(p.id)) return false;
+        if (!q) return true;
+        return (
+          p.name.toLowerCase().includes(q) ||
+          p.id.toLowerCase().includes(q) ||
+          p.description.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => Number(connectionMap.has(b.id)) - Number(connectionMap.has(a.id)));
+  }, [byokVault.providers, connectionMap, vaultProviderQuery, vaultProviderScope]);
 
   const byokProviderGroups = useMemo<ProviderDropdownGroup[]>(() => {
     const groups: ProviderDropdownGroup[] = [];
@@ -1081,13 +1107,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
   const activeVaultValue = `${activeAiModel.providerId}::${activeAiModel.modelId}`;
 
-  const CATEGORIES: Array<{ id: 'models' | 'secrets' | 'workspace' | 'audio' | 'accounts' | 'data'; label: string; keywords: string }> = [
-    { id: 'models', label: 'Models & Providers', keywords: 'models providers ollama byok api key vault gemini lm studio vllm ace-step' },
+  const CATEGORIES: Array<{ id: 'models' | 'secrets' | 'workspace' | 'audio' | 'accounts' | 'data' | 'help'; label: string; keywords: string }> = [
+    { id: 'models', label: 'Models & Providers', keywords: 'models providers ollama byok api key vault gemini lm studio vllm ace-step role skills' },
     { id: 'secrets', label: 'Secret Store', keywords: 'secret store vault api key passphrase encrypt decrypt backup lock credentials' },
-    { id: 'workspace', label: 'Workspace & Projects', keywords: 'workspace projects startup home list grid sort sidebar reduced motion animation' },
+    { id: 'workspace', label: 'Workspace & Projects', keywords: 'workspace projects startup home list grid sort sidebar reduced motion animation tutorial' },
     { id: 'audio', label: 'Audio & Hardware', keywords: 'audio hardware bpm key midi linux pipewire alsa desktop stem' },
     { id: 'accounts', label: 'Connected Accounts', keywords: 'accounts google drive oauth cloud picker' },
     { id: 'data', label: 'Data & Backups', keywords: 'data backups restore settings preferences secret store storage indexeddb persist quota migration legacy export import bundle folder sync drive cloud trash' },
+    { id: 'help', label: 'Help & Guide', keywords: 'help guide docs documentation tutorial walkthrough how to lookup faq shortcuts melisma lyrics voices voicemix stems electron launcher mobile capacitor termux mcp' },
   ];
 
   const q = settingsSearch.trim().toLowerCase();
@@ -2291,13 +2318,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               )}
             </section>
 
+            {/* Row 2.5: Role Skills Viewer & Editor */}
+            <RoleSkillsPanel
+              syncState={syncState}
+              activeAiModel={activeAiModel}
+              onUpdateRoleSkills={(roleSkills) => onUpdateSyncState({ roleSkills })}
+              onNotify={onNotify}
+            />
+
             {/* Row 3: Official Server-Memory BYOK Provider Vault */}
             <section className="rounded-xl border border-[#252C3B] bg-[#121620] p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-1">
                   <h2 className="text-sm font-semibold text-[#E6E9EF]">Official Provider Key Vault</h2>
                   <p className="text-xs text-[#8B95A7]">
-                    Verified server-side in session memory for CORS-restricted providers (OpenAI, Anthropic, Google, Groq, etc.).
+                    {byokVault.providers.length} official providers verified server-side in session memory with strict HTTPS allowlisting.
                   </p>
                 </div>
                 {byokVault.connections.length > 0 && (
@@ -2400,8 +2435,61 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
               {vaultError && <p className="text-xs text-rose-300">{vaultError}</p>}
 
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#222938] pt-4">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#667289]" />
+                  <input
+                    type="text"
+                    value={vaultProviderQuery}
+                    onChange={(e) => setVaultProviderQuery(e.target.value)}
+                    placeholder={`Filter ${byokVault.providers.length} official providers…`}
+                    aria-label="Filter official providers"
+                    className="w-full rounded-md border border-[#2C3546] bg-[#0B0D11] py-1.5 pl-8 pr-8 text-xs text-[#E6E9EF] outline-none focus:border-emerald-500"
+                  />
+                  {vaultProviderQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setVaultProviderQuery('')}
+                      aria-label="Clear provider search"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-[#7F8B9F] hover:text-white"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+                <div className="inline-flex rounded-md border border-[#2C3546] bg-[#0B0D11] p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setVaultProviderScope('all')}
+                    className={`rounded px-2.5 py-1 font-medium transition-colors tabular-nums ${
+                      vaultProviderScope === 'all'
+                        ? 'bg-[#1D2433] text-[#E6E9EF]'
+                        : 'text-[#8B95A7] hover:text-[#E6E9EF]'
+                    }`}
+                  >
+                    All ({byokVault.providers.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVaultProviderScope('connected')}
+                    className={`rounded px-2.5 py-1 font-medium transition-colors tabular-nums ${
+                      vaultProviderScope === 'connected'
+                        ? 'bg-[#1D2433] text-[#E6E9EF]'
+                        : 'text-[#8B95A7] hover:text-[#E6E9EF]'
+                    }`}
+                  >
+                    Connected ({byokVault.connections.length})
+                  </button>
+                </div>
+              </div>
+
               <div className="divide-y divide-[#222938] border-t border-[#222938]">
-                {byokVault.providers.map((provider) => {
+                {filteredVaultProviders.length === 0 && (
+                  <p className="py-6 text-center text-xs text-[#8B95A7]">
+                    No official providers match your filter.
+                  </p>
+                )}
+                {filteredVaultProviders.map((provider) => {
                   const conn = connectionMap.get(provider.id);
                   const isExpanded = expandedVaultProvider === provider.id && Boolean(conn);
                   const providerSummary = conn
@@ -2624,6 +2712,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 Open Settings Backup
               </button>
             </div>
+          </div>
+        ) : effectiveSection === 'help' ? (
+          <div className="mx-auto w-full max-w-4xl px-4 sm:px-6 py-7">
+            <HelpGuidePanel
+              globalSearchQuery={settingsSearch}
+              prefs={extraPanels.prefs}
+              onUpdatePrefs={extraPanels.onUpdatePrefs}
+              onReplayTutorial={() => onReplayTutorial?.()}
+              onNavigate={(target) => {
+                if (target.kind === 'settings') {
+                  setSection(target.category);
+                  return;
+                }
+                onNavigateGuide?.(target);
+              }}
+            />
           </div>
         ) : (
           <div className="mx-auto w-full max-w-4xl px-4 sm:px-6 py-7">

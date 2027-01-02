@@ -36,6 +36,7 @@ import {
   snapBeat,
 } from '../utils/music';
 import { formatModalityIoText } from '../utils/modelModalities';
+import { type RoleSkillsOverrides } from '../utils/roleSkills';
 
 interface ClipEditorProps {
   track: StudioTrack | null;
@@ -50,6 +51,7 @@ interface ClipEditorProps {
   byokSessionId: string | null;
   byokVault: ByokVaultState;
   activeModel: ActiveAiModelSelection;
+  roleSkills?: RoleSkillsOverrides;
   onSelectActiveModel: (sel: ActiveAiModelSelection) => void;
   onOpenSettings: () => void;
 }
@@ -79,6 +81,7 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
   byokSessionId,
   byokVault,
   activeModel,
+  roleSkills,
   onSelectActiveModel,
   onOpenSettings,
 }) => {
@@ -159,6 +162,7 @@ export const ClipEditor: React.FC<ClipEditorProps> = ({
           language: track.language === 'MIDI' ? 'English' : track.language,
           providerId: activeModel.providerId,
           modelId: activeModel.modelId,
+          customSkill: roleSkills?.lyricsSyllables,
         }),
       });
       const data = await res.json();

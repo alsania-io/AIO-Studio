@@ -8,5 +8,16 @@ coverage/
 !.env.example
 .deprecated/
 dist-termux/
+aio-studio-mcp/data/
+.aio-studio.pid
+.aio-studio.log
+.aio-studio.log.err
+electron/release/
+electron/node_modules/
+mobile/node_modules/
+mobile/android/
+mobile/ios/
+mobile/dist/
+mobile/capacitor.config.json
 
 

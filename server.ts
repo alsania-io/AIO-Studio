@@ -15,6 +15,10 @@ import {
   serializeVaultStatus,
   setByokKeyEntry,
 } from './server/byok.js';
+import {
+  resolveRoleSystemPrompt,
+  type ToolkitSkillTask,
+} from './src/utils/roleSkills.js';
 
 dotenv.config();
 
@@ -23,7 +27,6 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
-const MODEL_NAME = 'gemini-helium';
 
 function extractBearerToken(header?: string): string | null {
   if (!header) return null;
@@ -43,6 +46,12 @@ function getAiClient(): GoogleGenAI | null {
 const aiRouter = new StudioAiRouterEngine(getAiClient);
 
 const app = express();
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 app.use(express.json({ limit: '2mb' }));
 
 app.get('/api/health', (_req, res) => {
@@ -67,10 +76,9 @@ interface ComposeRequest {
   voiceStyle?: string;
   providerId?: string;
   modelId?: string;
+  customSkill?: string;
+  modelOverride?: string;
 }
-
-const COMPOSE_SYSTEM_INSTRUCTION =
-  'You are a precision melody and lyric composer for a singing synthesizer DAW. Generate musically coherent, singable phrases with natural syllable splits (one syllable per note, use "-" for sustained melisma notes), matching chord symbols, and expressive vibrato/breath hints. Keep all MIDI pitches within comfortable vocal range (53 to 79). Ensure note startBeat + durationBeats never exceeds totalBeats and notes do not overlap. Respond ONLY with a valid JSON object matching: {"title":"2-4 word title","chords":[{"symbol":"Am7","startBeat":0,"durationBeats":4}],"notes":[{"pitch":64,"startBeat":0,"durationBeats":1,"lyric":"sil","velocity":0.8,"vibratoDepth":0.25,"breathBefore":false}]}.';
 
 app.post('/api/compose', async (req, res) => {
   const body = (req.body || {}) as ComposeRequest;
@@ -133,7 +141,10 @@ app.post('/api/compose', async (req, res) => {
   try {
     const routed = await aiRouter.routeTask({
       capabilities: capabilitiesForTask('compose'),
-      systemPrompt: COMPOSE_SYSTEM_INSTRUCTION,
+      systemPrompt: resolveRoleSystemPrompt('compose', {
+        customSkillText: typeof body.customSkill === 'string' ? body.customSkill : undefined,
+        modelOverride: typeof body.modelOverride === 'string' ? body.modelOverride : undefined,
+      }),
       userPrompt,
       expectJson: true,
       jsonSchema: composeSchema,
@@ -174,10 +185,9 @@ interface LyricsRequest {
   language?: string;
   providerId?: string;
   modelId?: string;
+  customSkill?: string;
+  modelOverride?: string;
 }
-
-const LYRICS_SYSTEM_INSTRUCTION =
-  'Write singable, poetic song lyrics split cleanly into individual syllables separated by spaces. Return ONLY a valid JSON object matching: {"fullLine":"readable lyric line","syllables":["syl","la","ble"]}.';
 
 app.post('/api/lyrics', async (req, res) => {
   const body = (req.body || {}) as LyricsRequest;
@@ -207,7 +217,11 @@ app.post('/api/lyrics', async (req, res) => {
   try {
     const routed = await aiRouter.routeTask({
       capabilities: capabilitiesForTask('lyrics-json'),
-      systemPrompt: LYRICS_SYSTEM_INSTRUCTION,
+      systemPrompt: resolveRoleSystemPrompt('lyrics', {
+        subSkill: 'syllables',
+        customSkillText: typeof body.customSkill === 'string' ? body.customSkill : undefined,
+        modelOverride: typeof body.modelOverride === 'string' ? body.modelOverride : undefined,
+      }),
       userPrompt,
       expectJson: true,
       jsonSchema: lyricsSchema,
@@ -251,6 +265,8 @@ app.post('/api/studio-sync/text', async (req, res) => {
     language?: unknown;
     providerId?: unknown;
     modelId?: unknown;
+    customSkill?: unknown;
+    modelOverride?: unknown;
   };
 
   const mode =
@@ -280,47 +296,40 @@ app.post('/api/studio-sync/text', async (req, res) => {
   const styleContext = String(body.styleContext || '').trim().slice(0, 600);
   const task = String(body.task || 'polish').trim().slice(0, 40);
 
-  const toolkitPrompts: Record<string, { sys: string; user: string }> = {
-    hooks: {
-      sys: 'You are a hit songwriter specializing in unforgettable hooks and choruses. Generate 4 distinct, singable hook variations (2-4 lines each) separated by blank lines with a short label like "Hook 1 — Anthemic:". Match the tempo and key energy. No preamble.',
-      user: `Write 4 catchy ${language} hook/chorus variations at ${bpm} BPM in ${keySignature}. Theme/mood: ${prompt || 'elevate the lyrics'}.${styleContext ? ` Style: ${styleContext}.` : ''}${targetText ? `\n\nCurrent lyrics context:\n${targetText}` : ''}`,
-    },
-    wordplay: {
-      sys: 'You are a lyricist renowned for sharp wordplay, double entendres, vivid metaphors, internal rhymes, and sensory imagery. Give 6-8 punchy wordplay lines or clever flips tailored to the song context, each briefly tagged with the device used (e.g. [Metaphor], [Internal Rhyme], [Double Entendre], [Alliteration]). No preamble.',
-      user: `Generate creative ${language} wordplay ideas for a track at ${bpm} BPM in ${keySignature}. Focus/word/direction: ${prompt || 'fresh imagery and clever flips'}.${targetText ? `\n\nCurrent lyrics:\n${targetText}` : ''}`,
-    },
-    rhymes: {
-      sys: 'You are a songwriting rhyming coach. Provide contextual rhyme sets grouped under "Perfect Rhymes:", "Slant / Assonance:", "Multisyllabic / Mosaic:", and "Internal Rhyme Pairs:". Tailor every suggestion to fit the song mood and meaning. Output clean concise lists with no preamble.',
-      user: `Find context-aware ${language} rhymes for: "${prompt}".${styleContext ? ` Style: ${styleContext}.` : ''}${targetText ? `\n\nSong context:\n${targetText}` : ''}`,
-    },
-    polish: {
-      sys: 'You are a professional lyric doctor and producer. Rewrite and elevate the provided lyrics so they are sharper, more vivid, cliché-free, tighter in meter, and effortless to sing at the target BPM. Preserve section tags like [Verse], [Chorus], [Bridge]. Output ONLY the polished lyrics with no preamble.',
-      user: `Polish these ${language} lyrics for a ${bpm} BPM song in ${keySignature}. Direction: ${prompt || 'tighten rhythm, cut clichés, strengthen rhymes and emotional imagery'}.\n\nLyrics:\n${targetText || prompt}`,
-    },
-    critique: {
-      sys: 'You are a candid A&R songwriter giving structured, actionable lyric feedback. Cover: Hook Strength, Rhyme Craft, Flow & Cadence at BPM, Imagery & Clichés, and 3 Specific Line Upgrades. Keep it concise, specific, and encouraging.',
-      user: `Critique these ${language} lyrics for a ${bpm} BPM song in ${keySignature}.${styleContext ? ` Style: ${styleContext}.` : ''}\n\nLyrics:\n${targetText || prompt}`,
-    },
-    section: {
-      sys: 'You are a professional songwriter. Write ONE cohesive song section with its bracketed header (e.g. [Pre-Chorus], [Bridge], [Verse 2], [Outro]) that fits seamlessly with the existing lyrics, meter, and tempo. Output ONLY the section lyrics with no preamble.',
-      user: `Write the requested ${language} song section at ${bpm} BPM in ${keySignature}. Request: ${prompt}.${styleContext ? ` Style: ${styleContext}.` : ''}${targetText ? `\n\nExisting lyrics to match:\n${targetText}` : ''}`,
-    },
+  const toolkitUserPrompts: Record<ToolkitSkillTask, string> = {
+    hooks: `Write 4 catchy ${language} hook/chorus variations at ${bpm} BPM in ${keySignature}. Theme/mood: ${prompt || 'elevate the lyrics'}.${styleContext ? ` Style: ${styleContext}.` : ''}${targetText ? `\n\nCurrent lyrics context:\n${targetText}` : ''}`,
+    wordplay: `Generate creative ${language} wordplay ideas for a track at ${bpm} BPM in ${keySignature}. Focus/word/direction: ${prompt || 'fresh imagery and clever flips'}.${targetText ? `\n\nCurrent lyrics:\n${targetText}` : ''}`,
+    rhymes: `Find context-aware ${language} rhymes for: "${prompt}".${styleContext ? ` Style: ${styleContext}.` : ''}${targetText ? `\n\nSong context:\n${targetText}` : ''}`,
+    polish: `Polish these ${language} lyrics for a ${bpm} BPM song in ${keySignature}. Direction: ${prompt || 'tighten rhythm, cut clichés, strengthen rhymes and emotional imagery'}.\n\nLyrics:\n${targetText || prompt}`,
+    critique: `Critique these ${language} lyrics for a ${bpm} BPM song in ${keySignature}.${styleContext ? ` Style: ${styleContext}.` : ''}\n\nLyrics:\n${targetText || prompt}`,
+    section: `Write the requested ${language} song section at ${bpm} BPM in ${keySignature}. Request: ${prompt}.${styleContext ? ` Style: ${styleContext}.` : ''}${targetText ? `\n\nExisting lyrics to match:\n${targetText}` : ''}`,
   };
 
-  const selectedToolkit = toolkitPrompts[task] || toolkitPrompts.polish;
+  const validToolkitTask: ToolkitSkillTask =
+    task in toolkitUserPrompts ? (task as ToolkitSkillTask) : 'polish';
+  const customSkillText = typeof body.customSkill === 'string' ? body.customSkill : undefined;
+  const modelOverride = typeof body.modelOverride === 'string' ? body.modelOverride : undefined;
 
   const systemPrompt =
     mode === 'style'
-      ? 'You are a music producer writing concise, vivid style/arrangement prompts for AI music synthesis engines. Describe genre, vocal timbre, instrumentation, groove, mix character, and energy arc in 1-2 sentences (under 360 characters). Output ONLY the plain style prompt text with no quotes or preamble.'
+      ? resolveRoleSystemPrompt('style', { customSkillText, modelOverride })
       : mode === 'toolkit'
-        ? selectedToolkit.sys
-        : 'You are a professional songwriter writing singable, rhythmic lyrics ready for vocal synthesis and AI music generation. Use clean section headers like [Verse], [Chorus], and [Bridge] with concise lines that match the tempo and mood. Output ONLY the lyrics with no preamble.';
+        ? resolveRoleSystemPrompt('lyrics', {
+            subSkill: validToolkitTask,
+            customSkillText,
+            modelOverride,
+          })
+        : resolveRoleSystemPrompt('lyrics', {
+            subSkill: 'default',
+            customSkillText,
+            modelOverride,
+          });
 
   const userPrompt =
     mode === 'style'
       ? `Write a style prompt for a ${durationSeconds}-second song in ${keySignature} at ${bpm} BPM (${language} vocal). Theme/mood: ${prompt}.`
       : mode === 'toolkit'
-        ? selectedToolkit.user
+        ? toolkitUserPrompts[validToolkitTask]
         : `Write ${language} song lyrics for a ${durationSeconds}-second track in ${keySignature} at ${bpm} BPM. Theme: ${prompt}.${styleContext ? ` Musical style: ${styleContext}.` : ''}`;
 
   const sessionId = extractBearerToken(req.headers.authorization);
@@ -334,7 +343,7 @@ app.post('/api/studio-sync/text', async (req, res) => {
     const routed = await aiRouter.routeTask({
       capabilities: capabilitiesForTask(
         mode === 'toolkit' ? 'toolkit' : mode === 'style' ? 'style' : 'lyrics-text',
-        task
+        validToolkitTask
       ),
       systemPrompt,
       userPrompt,
@@ -481,6 +490,9 @@ async function startServer() {
 
     app.use(vite.middlewares);
   } else {
+    app.all('/api/*', (_req, res) => {
+      res.status(404).json({ error: 'API route not found.' });
+    });
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {

@@ -14,7 +14,23 @@ export type ByokProviderId =
   | 'mistral'
   | 'deepseek'
   | 'together'
-  | 'xai';
+  | 'xai'
+  | 'cohere'
+  | 'fireworks'
+  | 'cerebras'
+  | 'sambanova'
+  | 'deepinfra'
+  | 'novita'
+  | 'nebius'
+  | 'nvidia'
+  | 'huggingface'
+  | 'moonshot'
+  | 'zai'
+  | 'qwen'
+  | 'siliconflow'
+  | 'venice'
+  | 'hyperbolic'
+  | 'minimax';
 
 export type ByokProtocol = 'openai' | 'anthropic' | 'gemini';
 
@@ -137,6 +153,150 @@ export const BYOK_PROVIDERS: Record<ByokProviderId, ByokProviderMeta> = {
     docsUrl: 'https://console.x.ai/',
     keyHint: 'xai-...',
     description: 'Grok models via OpenAI-compatible API',
+  },
+  cohere: {
+    id: 'cohere',
+    name: 'Cohere',
+    protocol: 'openai',
+    baseUrl: 'https://api.cohere.com/compatibility/v1',
+    docsUrl: 'https://dashboard.cohere.com/api-keys',
+    keyHint: 'cohere key',
+    description: 'Command A, Command R+, and enterprise language models',
+  },
+  fireworks: {
+    id: 'fireworks',
+    name: 'Fireworks AI',
+    protocol: 'openai',
+    baseUrl: 'https://api.fireworks.ai/inference/v1',
+    docsUrl: 'https://fireworks.ai/account/api-keys',
+    keyHint: 'fw_...',
+    description: 'Fast serverless Llama, Qwen, DeepSeek, and GLM inference',
+  },
+  cerebras: {
+    id: 'cerebras',
+    name: 'Cerebras',
+    protocol: 'openai',
+    baseUrl: 'https://api.cerebras.ai/v1',
+    docsUrl: 'https://cloud.cerebras.ai/',
+    keyHint: 'csk-...',
+    description: 'Wafer-scale ultra-fast open-weight inference',
+  },
+  sambanova: {
+    id: 'sambanova',
+    name: 'SambaNova',
+    protocol: 'openai',
+    baseUrl: 'https://api.sambanova.ai/v1',
+    docsUrl: 'https://cloud.sambanova.ai/apis',
+    keyHint: 'sambanova key',
+    description: 'High-throughput RDU-accelerated Llama and DeepSeek models',
+  },
+  deepinfra: {
+    id: 'deepinfra',
+    name: 'DeepInfra',
+    protocol: 'openai',
+    baseUrl: 'https://api.deepinfra.com/v1/openai',
+    docsUrl: 'https://deepinfra.com/dash/api_keys',
+    keyHint: 'deepinfra key',
+    description: 'Cost-effective hosted open-weight LLM and vision catalog',
+  },
+  novita: {
+    id: 'novita',
+    name: 'Novita AI',
+    protocol: 'openai',
+    baseUrl: 'https://api.novita.ai/openai/v1',
+    docsUrl: 'https://novita.ai/settings/key-management',
+    keyHint: 'sk_...',
+    description: 'Serverless open-source chat, reasoning, and multimodal models',
+  },
+  nebius: {
+    id: 'nebius',
+    name: 'Nebius Token Factory',
+    protocol: 'openai',
+    baseUrl: 'https://api.tokenfactory.nebius.com/v1',
+    docsUrl: 'https://studio.nebius.com/settings/api-keys',
+    keyHint: 'nebius key',
+    description: 'High-throughput European cloud for frontier open models',
+  },
+  nvidia: {
+    id: 'nvidia',
+    name: 'NVIDIA NIM',
+    protocol: 'openai',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    docsUrl: 'https://build.nvidia.com/settings/api-keys',
+    keyHint: 'nvapi-...',
+    description: 'Nemotron and partner models via NVIDIA API Catalog',
+  },
+  huggingface: {
+    id: 'huggingface',
+    name: 'Hugging Face',
+    protocol: 'openai',
+    baseUrl: 'https://router.huggingface.co/v1',
+    docsUrl: 'https://huggingface.co/settings/tokens',
+    keyHint: 'hf_...',
+    description: 'Unified Inference Providers router for open models',
+  },
+  moonshot: {
+    id: 'moonshot',
+    name: 'Moonshot AI (Kimi)',
+    protocol: 'openai',
+    baseUrl: 'https://api.moonshot.ai/v1',
+    docsUrl: 'https://platform.moonshot.ai/console/api-keys',
+    keyHint: 'sk-...',
+    description: 'Long-context Kimi language and reasoning models',
+  },
+  zai: {
+    id: 'zai',
+    name: 'Z.ai (GLM)',
+    protocol: 'openai',
+    baseUrl: 'https://api.z.ai/api/paas/v4',
+    docsUrl: 'https://z.ai/manage-apikey/apikey-list',
+    keyHint: 'z.ai key',
+    description: 'Official GLM family for chat, coding, and reasoning',
+  },
+  qwen: {
+    id: 'qwen',
+    name: 'Alibaba Cloud (Qwen)',
+    protocol: 'openai',
+    baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    docsUrl: 'https://modelstudio.console.alibabacloud.com/',
+    keyHint: 'sk-...',
+    description: 'Qwen Max, Plus, Flash, and Coder via Model Studio',
+  },
+  siliconflow: {
+    id: 'siliconflow',
+    name: 'SiliconFlow',
+    protocol: 'openai',
+    baseUrl: 'https://api.siliconflow.com/v1',
+    docsUrl: 'https://cloud.siliconflow.com/account/ak',
+    keyHint: 'sk-...',
+    description: 'Accelerated DeepSeek, Qwen, GLM, and open multimodal models',
+  },
+  venice: {
+    id: 'venice',
+    name: 'Venice AI',
+    protocol: 'openai',
+    baseUrl: 'https://api.venice.ai/api/v1',
+    docsUrl: 'https://venice.ai/settings/api',
+    keyHint: 'venice key',
+    description: 'Privacy-first zero-data-retention open-weight inference',
+  },
+  hyperbolic: {
+    id: 'hyperbolic',
+    name: 'Hyperbolic',
+    protocol: 'openai',
+    baseUrl: 'https://api.hyperbolic.xyz/v1',
+    docsUrl: 'https://app.hyperbolic.xyz/settings',
+    keyHint: 'hyperbolic key',
+    description: 'Serverless GPU inference for frontier open models',
+  },
+  minimax: {
+    id: 'minimax',
+    name: 'MiniMax',
+    protocol: 'openai',
+    baseUrl: 'https://api.minimax.io/v1',
+    docsUrl: 'https://platform.minimax.io/user-center/basic-information/interface-key',
+    keyHint: 'minimax key',
+    description: 'Official MiniMax M-series language and creative models',
   },
 };
 
@@ -354,7 +514,8 @@ export function normalizeByokModels(providerId: ByokProviderId, payload: unknown
           : [];
 
     // Filter out obvious non-chat embedding/moderation/TTS models when provider returns everything
-    const skipRegex = /^(text-embedding|whisper-|tts-|dall-e-|gpt-image-|omni-moderation|moderation|babbage|davinci|rerank)/i;
+    const skipRegex =
+      /(?:^|\/)(text-embedding|embed|bge-|e5-|whisper-|tts-|dall-e-|gpt-image-|omni-moderation|moderation|babbage|davinci|rerank|jina-reranker)/i;
     for (const item of list) {
       if (typeof item === 'string') {
         if (!skipRegex.test(item)) pushModel(item);

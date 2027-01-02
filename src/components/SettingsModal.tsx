@@ -77,6 +77,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [activeSelectQuery, setActiveSelectQuery] = useState('');
   const [activeSelectModality, setActiveSelectModality] = useState<ModelModalityFilter>('all');
   const [activeSelectDirection, setActiveSelectDirection] = useState<ModelModalityDirection>('any');
+  const [providerQuery, setProviderQuery] = useState('');
+  const [providerScope, setProviderScope] = useState<'all' | 'connected'>('all');
   const [error, setError] = useState<string | null>(null);
 
   const allSelections = useMemo(() => getAvailableModelSelections(vault, 'compose'), [vault]);
@@ -88,6 +90,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const selectedProviderMeta =
     vault.providers.find((p) => p.id === selectedProviderId) || vault.providers[0] || null;
+  const filteredProviders = useMemo(() => {
+    const q = providerQuery.trim().toLowerCase();
+    return [...vault.providers]
+      .filter((p) => {
+        if (providerScope === 'connected' && !connectionMap.has(p.id)) return false;
+        if (!q) return true;
+        return (
+          p.name.toLowerCase().includes(q) ||
+          p.id.toLowerCase().includes(q) ||
+          p.description.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => Number(connectionMap.has(b.id)) - Number(connectionMap.has(a.id)));
+  }, [vault.providers, connectionMap, providerQuery, providerScope]);
 
   if (!open) return null;
 
@@ -573,8 +589,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* Provider Catalog & Connected Models Browser */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-[#D5DAE3]">Providers</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#D5DAE3] tabular-nums">
+                    Providers ({vault.providers.length})
+                  </span>
                   {vault.connections.length > 0 && (
                     <div className="flex items-center gap-2">
                       <button
@@ -598,8 +616,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                 </div>
 
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative flex-1 min-w-[180px]">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#667289]" />
+                    <input
+                      type="text"
+                      value={providerQuery}
+                      onChange={(e) => setProviderQuery(e.target.value)}
+                      placeholder={`Filter ${vault.providers.length} official providers…`}
+                      aria-label="Filter official providers"
+                      className="w-full rounded-md border border-[#283142] bg-[#0B0E14] py-1.5 pl-8 pr-7 text-xs text-[#E6E9EF] outline-none focus:border-emerald-500/60"
+                    />
+                    {providerQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setProviderQuery('')}
+                        aria-label="Clear provider search"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-[#7F8B9F] hover:text-white"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="inline-flex rounded-md border border-[#283142] bg-[#0B0E14] p-0.5 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setProviderScope('all')}
+                      className={`rounded px-2 py-1 font-medium tabular-nums ${
+                        providerScope === 'all' ? 'bg-[#1D2433] text-[#E6E9EF]' : 'text-[#8B95A7] hover:text-white'
+                      }`}
+                    >
+                      All ({vault.providers.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setProviderScope('connected')}
+                      className={`rounded px-2 py-1 font-medium tabular-nums ${
+                        providerScope === 'connected' ? 'bg-[#1D2433] text-[#E6E9EF]' : 'text-[#8B95A7] hover:text-white'
+                      }`}
+                    >
+                      Connected ({vault.connections.length})
+                    </button>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 gap-2">
-                  {vault.providers.map((provider) => {
+                  {filteredProviders.length === 0 && (
+                    <p className="py-4 text-center text-xs text-[#8B95A7]">
+                      No official providers match your filter.
+                    </p>
+                  )}
+                  {filteredProviders.map((provider) => {
                     const conn = connectionMap.get(provider.id);
                     const isExpanded = expandedProvider === provider.id && Boolean(conn);
                     const providerSummary = conn

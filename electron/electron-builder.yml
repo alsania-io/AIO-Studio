@@ -1,0 +1,38 @@
+appId: io.alsania.aiostudio
+productName: AIO Studio
+directories:
+  output: release
+files:
+  - main.cjs
+  - preload.cjs
+  - package.json
+extraResources:
+  - from: ../dist
+    to: app/dist
+  - from: ../termux/local-server.mjs
+    to: app/termux/local-server.mjs
+  - from: ../public/pwa-192x192.png
+    to: app/public/pwa-192x192.png
+  - from: ../public/pwa-512x512.png
+    to: app/public/pwa-512x512.png
+  - from: ../server.js
+    to: app/server.js
+linux:
+  target:
+    - AppImage
+    - deb
+  category: AudioVideo
+  icon: ../public/pwa-512x512.png
+mac:
+  target:
+    - dmg
+  category: public.app-category.music
+  icon: ../public/pwa-512x512.png
+win:
+  target:
+    - nsis
+  icon: ../public/pwa-512x512.png
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true

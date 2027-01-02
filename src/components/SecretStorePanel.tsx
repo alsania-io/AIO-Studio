@@ -629,7 +629,7 @@ export const SecretStorePanel: React.FC<SecretStorePanelProps> = ({
                   onChange={(e) => setEntryKind(e.target.value as SecretKind)}
                   className="min-h-[44px] w-full rounded-lg border border-[#2C3546] bg-[#0B0D11] px-3 text-xs text-[#E6E9EF] outline-none focus:border-emerald-500"
                 >
-                  <option value="byok-official">Official Provider (OpenAI, Anthropic, Gemini…)</option>
+                  <option value="byok-official">Official Provider ({providers.length} supported)</option>
                   <option value="custom-provider">Custom Base URL Provider</option>
                   <option value="custom">General / Custom API Key</option>
                 </select>

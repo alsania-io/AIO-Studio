@@ -13,7 +13,14 @@
     "preview": "vite preview",
     "clean": "rm -rf dist dist-termux server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/studio.test.ts"
+    "test": "tsx --test tests/studio.test.ts",
+    "mcp": "node aio-studio-mcp/src/server.js",
+    "mcp:test": "node --test aio-studio-mcp/tests/handlers.test.js",
+    "mcp:vendor": "sh aio-studio-mcp/scripts/vendor.sh",
+    "launchers:install": "bash launchers/install-launchers.sh",
+    "electron:dev": "npm run build && cd electron && npm start",
+    "electron:build": "npm run build && cd electron && npm run dist:linux",
+    "mobile:sync": "bash mobile/sync-mobile.sh"
   },
   "dependencies": {
     "@alsania-io/ai-router": "^1.1.2",

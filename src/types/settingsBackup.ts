@@ -86,6 +86,10 @@ export function sanitizeStudioPreferences(raw: unknown): StudioPreferences {
       typeof parsed.secretStoreClearOnLock === 'boolean'
         ? parsed.secretStoreClearOnLock
         : DEFAULT_STUDIO_PREFERENCES.secretStoreClearOnLock,
+    tutorialDismissed:
+      typeof parsed.tutorialDismissed === 'boolean'
+        ? parsed.tutorialDismissed
+        : DEFAULT_STUDIO_PREFERENCES.tutorialDismissed,
   };
 }
 

@@ -86,8 +86,8 @@ Or use the included Makefile targets: `make termux-setup`, `make termux-build`, 
 
 ## Full Mode (`/api/*`) vs Lite Mode
 
-- **Lite mode (default, `--lite`)**: Uses `termux/local-server.mjs` (Node built-ins only, ~20 MB RAM). Ideal for phones and tablets — all client-side features, IndexedDB, Secret Store, Web Audio, offline lyric toolkit, and direct browser-accessible local AI endpoints (e.g. Ollama/llama.cpp on `127.0.0.1:11434`) work immediately.
-- **Full mode (`--full`)**: Runs Express `server.js` (requires `node_modules/` installed) and enables `/api/*` server proxies for Gemini (`GEMINI_API_KEY` in `.env`), BYOK sessions, and local ACE-Step (`http://127.0.0.1:8001`).
+- **Lite mode (default, `--lite`)**: Uses `termux/local-server.mjs` (Node built-ins only, ~20 MB RAM). Ideal for phones and tablets — all client-side features, IndexedDB, Secret Store, Web Audio, offline lyric toolkit, Role Skills, and direct browser-accessible local AI endpoints (e.g. Ollama/llama.cpp on `127.0.0.1:11434`) work immediately.
+- **Full mode (`--full`)**: Runs Express `server.js` (requires `node_modules/` installed) and enables `/api/*` server proxies for Gemini (`GEMINI_API_KEY` in `.env`), the 25-provider official BYOK vault, `@alsania-io/ai-router` capability routing, and local ACE-Step (`http://127.0.0.1:8001`).
 
 ## Security Defaults
 

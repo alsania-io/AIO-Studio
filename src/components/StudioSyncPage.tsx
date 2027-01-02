@@ -32,6 +32,11 @@ import {
 import { countLineSyllables } from '../utils/lyricToolkit';
 import { generateId } from '../utils/music';
 import { formatModalityIoText } from '../utils/modelModalities';
+import {
+  buildMusicConditioning,
+  getRoleSkillBasePrompt,
+  resolveRoleSystemPrompt,
+} from '../utils/roleSkills';
 import { LyricToolkitPanel, ToolkitTask } from './LyricToolkitPanel';
 
 interface StudioSyncPageProps {
@@ -160,10 +165,12 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
 
   const callTextModel = async (
     model: SyncModelEntry | null,
-    systemPrompt: string,
+    roleSkillPrompt: string,
     userPrompt: string,
-    proxyPayload: Record<string, unknown>
+    proxyPayload: Record<string, unknown>,
+    customSkillText?: string
   ): Promise<string> => {
+    const modelOverride = model?.settings?.systemPromptOverride?.trim() || undefined;
     if (!model || model.protocol === 'byok-proxy') {
       const res = await fetch('/api/studio-sync/text', {
         method: 'POST',
@@ -178,6 +185,8 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
           durationSeconds: syncState.durationSeconds,
           language: syncState.language,
           styleContext: syncState.stylePrompt,
+          customSkill: customSkillText,
+          modelOverride,
           providerId: !model
             ? 'auto'
             : model.source === 'server-gemini'
@@ -200,7 +209,9 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
     const cfg = model.settings || {};
-    const finalSystem = cfg.systemPromptOverride?.trim() || systemPrompt;
+    const finalSystem = modelOverride
+      ? `${roleSkillPrompt}\n\nAdditional model instructions:\n${modelOverride}`
+      : roleSkillPrompt;
 
     if (model.protocol === 'ollama') {
       const options: Record<string, unknown> = {
@@ -279,10 +290,13 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
     setBusyRole(role);
     setJobStage(`Generating ${role === 'style' ? 'style prompt' : 'lyrics'} with ${modelLabel}…`);
 
-    const sys =
-      role === 'style'
-        ? 'You are a music producer writing concise, vivid style/arrangement prompts for AI music synthesis engines. Describe genre, vocal timbre, instrumentation, groove, mix character, and energy arc in 1-2 sentences (under 360 characters). Output ONLY the plain style prompt text with no quotes or preamble.'
-        : 'You are a professional songwriter writing singable, rhythmic lyrics ready for vocal synthesis and AI music generation. Use clean section headers like [Verse], [Chorus], and [Bridge] with concise lines that match the tempo and mood. Output ONLY the lyrics with no preamble.';
+    const customSkillText =
+      role === 'style' ? syncState.roleSkills?.style : syncState.roleSkills?.lyrics;
+    const sys = getRoleSkillBasePrompt(
+      role,
+      syncState.roleSkills,
+      role === 'lyrics' ? 'default' : undefined
+    );
 
     const user =
       role === 'style'
@@ -290,7 +304,13 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
         : `Write ${syncState.language} song lyrics for a ${syncState.durationSeconds}-second track in ${projectKey} at ${projectBpm} BPM. Theme: ${theme}.${syncState.stylePrompt.trim() ? ` Musical style: ${syncState.stylePrompt.trim()}.` : ''}`;
 
     try {
-      const generated = await callTextModel(model, sys, user, { mode: role, prompt: theme });
+      const generated = await callTextModel(
+        model,
+        sys,
+        user,
+        { mode: role, prompt: theme },
+        customSkillText
+      );
       if (!generated) throw new Error('Model returned an empty response.');
 
       if (role === 'style') {
@@ -327,41 +347,33 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
     setBusyTask(task);
     setJobStage(`Running ${task} with ${modelLabel}…`);
 
-    const localSpecs: Record<ToolkitTask, { sys: string; user: string }> = {
-      hooks: {
-        sys: 'You are a hit songwriter specializing in unforgettable hooks and choruses. Generate 4 distinct, singable hook variations (2-4 lines each) separated by blank lines with a short label like "Hook 1 — Anthemic:". Match the tempo and key energy. No preamble.',
-        user: `Write 4 catchy ${syncState.language} hook/chorus variations at ${projectBpm} BPM in ${projectKey}. Theme/mood: ${effectivePrompt}.${syncState.stylePrompt.trim() ? ` Style: ${syncState.stylePrompt.trim()}.` : ''}${targetText ? `\n\nCurrent lyrics context:\n${targetText}` : ''}`,
-      },
-      wordplay: {
-        sys: 'You are a lyricist renowned for sharp wordplay, double entendres, vivid metaphors, internal rhymes, and sensory imagery. Give 6-8 punchy wordplay lines or clever flips tailored to the song context, each briefly tagged with the device used (e.g. [Metaphor], [Internal Rhyme], [Double Entendre], [Alliteration]). No preamble.',
-        user: `Generate creative ${syncState.language} wordplay ideas for a track at ${projectBpm} BPM in ${projectKey}. Focus/word/direction: ${effectivePrompt}.${targetText ? `\n\nCurrent lyrics:\n${targetText}` : ''}`,
-      },
-      rhymes: {
-        sys: 'You are a songwriting rhyming coach. Provide contextual rhyme sets grouped under "Perfect Rhymes:", "Slant / Assonance:", "Multisyllabic / Mosaic:", and "Internal Rhyme Pairs:". Tailor every suggestion to fit the song mood and meaning. Output clean concise lists with no preamble.',
-        user: `Find context-aware ${syncState.language} rhymes for: "${effectivePrompt}".${syncState.stylePrompt.trim() ? ` Style: ${syncState.stylePrompt.trim()}.` : ''}${targetText ? `\n\nSong context:\n${targetText}` : ''}`,
-      },
-      polish: {
-        sys: 'You are a professional lyric doctor and producer. Rewrite and elevate the provided lyrics so they are sharper, more vivid, cliché-free, tighter in meter, and effortless to sing at the target BPM. Preserve section tags like [Verse], [Chorus], [Bridge]. Output ONLY the polished lyrics with no preamble.',
-        user: `Polish these ${syncState.language} lyrics for a ${projectBpm} BPM song in ${projectKey}. Direction: ${effectivePrompt}.\n\nLyrics:\n${targetText}`,
-      },
-      critique: {
-        sys: 'You are a candid A&R songwriter giving structured, actionable lyric feedback. Cover: Hook Strength, Rhyme Craft, Flow & Cadence at BPM, Imagery & Clichés, and 3 Specific Line Upgrades. Keep it concise, specific, and encouraging.',
-        user: `Critique these ${syncState.language} lyrics for a ${projectBpm} BPM song in ${projectKey}.${syncState.stylePrompt.trim() ? ` Style: ${syncState.stylePrompt.trim()}.` : ''}\n\nLyrics:\n${targetText}`,
-      },
-      section: {
-        sys: 'You are a professional songwriter. Write ONE cohesive song section with its bracketed header (e.g. [Pre-Chorus], [Bridge], [Verse 2], [Outro]) that fits seamlessly with the existing lyrics, meter, and tempo. Output ONLY the section lyrics with no preamble.',
-        user: `Write the requested ${syncState.language} song section at ${projectBpm} BPM in ${projectKey}. Request: ${effectivePrompt}.${syncState.stylePrompt.trim() ? ` Style: ${syncState.stylePrompt.trim()}.` : ''}${targetText ? `\n\nExisting lyrics to match:\n${targetText}` : ''}`,
-      },
+    const toolkitUsers: Record<ToolkitTask, string> = {
+      hooks: `Write 4 catchy ${syncState.language} hook/chorus variations at ${projectBpm} BPM in ${projectKey}. Theme/mood: ${effectivePrompt}.${syncState.stylePrompt.trim() ? ` Style: ${syncState.stylePrompt.trim()}.` : ''}${targetText ? `\n\nCurrent lyrics context:\n${targetText}` : ''}`,
+      wordplay: `Generate creative ${syncState.language} wordplay ideas for a track at ${projectBpm} BPM in ${projectKey}. Focus/word/direction: ${effectivePrompt}.${targetText ? `\n\nCurrent lyrics:\n${targetText}` : ''}`,
+      rhymes: `Find context-aware ${syncState.language} rhymes for: "${effectivePrompt}".${syncState.stylePrompt.trim() ? ` Style: ${syncState.stylePrompt.trim()}.` : ''}${targetText ? `\n\nSong context:\n${targetText}` : ''}`,
+      polish: `Polish these ${syncState.language} lyrics for a ${projectBpm} BPM song in ${projectKey}. Direction: ${effectivePrompt}.\n\nLyrics:\n${targetText}`,
+      critique: `Critique these ${syncState.language} lyrics for a ${projectBpm} BPM song in ${projectKey}.${syncState.stylePrompt.trim() ? ` Style: ${syncState.stylePrompt.trim()}.` : ''}\n\nLyrics:\n${targetText}`,
+      section: `Write the requested ${syncState.language} song section at ${projectBpm} BPM in ${projectKey}. Request: ${effectivePrompt}.${syncState.stylePrompt.trim() ? ` Style: ${syncState.stylePrompt.trim()}.` : ''}${targetText ? `\n\nExisting lyrics to match:\n${targetText}` : ''}`,
     };
 
-    const spec = localSpecs[task];
+    const customSkillText = syncState.roleSkills?.lyricsToolkit?.[task];
+    const rolePrompt = resolveRoleSystemPrompt('lyrics', {
+      overrides: syncState.roleSkills,
+      subSkill: task,
+    });
     try {
-      const result = await callTextModel(activeLyricsModel, spec.sys, spec.user, {
-        mode: 'toolkit',
-        task,
-        prompt: effectivePrompt,
-        targetText,
-      });
+      const result = await callTextModel(
+        activeLyricsModel,
+        rolePrompt,
+        toolkitUsers[task],
+        {
+          mode: 'toolkit',
+          task,
+          prompt: effectivePrompt,
+          targetText,
+        },
+        customSkillText
+      );
       if (!result) throw new Error('Model returned an empty response.');
       setAiOutput({ task, text: result });
       onNotify(`Lyric toolkit "${task}" ready.`);
@@ -469,23 +481,37 @@ export const StudioSyncPage: React.FC<StudioSyncPageProps> = ({
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (token) headers.Authorization = `Bearer ${token}`;
 
+      const conditioned = buildMusicConditioning(
+        {
+          prompt: promptText,
+          lyrics: lyricsText,
+          instrumental: syncState.instrumental,
+          bpm: projectBpm,
+          keySignature: projectKey,
+          language: syncState.language,
+          durationSeconds: syncState.durationSeconds,
+          modelSettings: cfg,
+        },
+        syncState.roleSkills
+      );
+
       const res = await fetch(`${baseUrl}/v1/music/generate`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
           model: targetModel.modelId,
-          prompt: promptText,
-          caption: promptText,
-          lyrics: lyricsText,
-          bpm: projectBpm,
-          key_scale: projectKey,
-          audio_duration: syncState.durationSeconds,
-          vocal_language: syncState.language.slice(0, 2).toLowerCase(),
+          prompt: conditioned.caption,
+          caption: conditioned.caption,
+          lyrics: conditioned.lyrics,
+          bpm: conditioned.bpm,
+          key_scale: conditioned.keyScale,
+          audio_duration: conditioned.audioDuration,
+          vocal_language: conditioned.vocalLanguage,
           audio_format: syncState.audioFormat,
-          inference_steps: cfg.inferenceSteps ?? DEFAULT_LOCAL_MUSIC_SETTINGS.inferenceSteps,
-          guidance_scale: cfg.guidanceScale ?? DEFAULT_LOCAL_MUSIC_SETTINGS.guidanceScale,
-          shift: cfg.shift ?? DEFAULT_LOCAL_MUSIC_SETTINGS.shift,
-          seed: cfg.seed ?? DEFAULT_LOCAL_MUSIC_SETTINGS.seed,
+          inference_steps: conditioned.inferenceSteps ?? DEFAULT_LOCAL_MUSIC_SETTINGS.inferenceSteps,
+          guidance_scale: conditioned.guidanceScale ?? DEFAULT_LOCAL_MUSIC_SETTINGS.guidanceScale,
+          shift: conditioned.shift ?? DEFAULT_LOCAL_MUSIC_SETTINGS.shift,
+          seed: conditioned.seed ?? DEFAULT_LOCAL_MUSIC_SETTINGS.seed,
         }),
       });
 

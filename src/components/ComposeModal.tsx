@@ -17,6 +17,7 @@ import {
   matchesModelFilter,
   summarizeAvailableModalities,
 } from '../utils/modelModalities';
+import { type RoleSkillsOverrides } from '../utils/roleSkills';
 import { ModelFilterBar } from './ModelFilterBar';
 
 interface ComposeModalProps {
@@ -26,6 +27,7 @@ interface ComposeModalProps {
   byokSessionId: string | null;
   byokVault: ByokVaultState;
   activeModel: ActiveAiModelSelection;
+  roleSkills?: RoleSkillsOverrides;
   onSelectActiveModel: (sel: ActiveAiModelSelection) => void;
   onOpenSettings: () => void;
   onClose: () => void;
@@ -39,6 +41,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
   byokSessionId,
   byokVault,
   activeModel,
+  roleSkills,
   onSelectActiveModel,
   onOpenSettings,
   onClose,
@@ -86,6 +89,7 @@ export const ComposeModal: React.FC<ComposeModalProps> = ({
           voiceStyle,
           providerId: activeModel.providerId,
           modelId: activeModel.modelId,
+          customSkill: roleSkills?.compose,
         }),
       });
       const data = await res.json();

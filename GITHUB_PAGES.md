@@ -40,12 +40,12 @@ Browser-side Google Sign-In, Drive, and Picker work on GitHub Pages once your do
 
 ## Static-Only Limitations
 
-GitHub Pages serves only static files from `dist/`. Express server proxy routes (`/api/*` — server-side Gemini and BYOK server proxy) do not run on GitHub Pages. Everything that runs client-side continues to work normally:
+GitHub Pages serves only static files from `dist/`. Express server proxy routes (`/api/*` — server-side Gemini and the 25-provider official BYOK proxy) do not run on GitHub Pages. Everything that runs client-side continues to work normally:
 
-- IndexedDB library, Trash/restore, local audio blob storage, and backups
+- IndexedDB library, Trash/restore, local audio blob storage, AES-256-GCM Secret Store, and backups
 - Web Audio synthesis engine, piano roll, pitch editing, MIDI & WAV export
 - Mobile / PWA install support
-- Local models (Ollama / LM Studio) and direct browser-accessible custom endpoints
+- Local models (Ollama / LM Studio), ACE-Step audio endpoints, and direct browser-accessible custom providers (with Role Skills and music conditioning applied)
 - Client-side Google Sign-In, Drive sync, and Google Picker (after adding authorized domains)
 
 For full server-side `/api/*` support, deploy the Express app via AI Studio Publish, Node.js, or Cloud Run.

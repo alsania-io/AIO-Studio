@@ -33,6 +33,8 @@ import { StudioSyncPage } from './components/StudioSyncPage';
 import { StemCommitPayload, StemSeparatorModal } from './components/StemSeparatorModal';
 import { SettingsPage } from './components/SettingsPage';
 import { GoogleDrivePickerModal, GoogleDrivePickerPanelProps } from './components/GoogleDrivePickerPanel';
+import { WelcomeTutorialModal } from './components/WelcomeTutorialModal';
+import { GuideActionLink } from './data/projectGuide';
 import {
   clearCachedAccessToken,
   getAccessToken,
@@ -198,10 +200,12 @@ export default function App() {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('voices');
   const [composeOpen, setComposeOpen] = useState(false);
   const [linuxModalOpen, setLinuxModalOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const autoOpenedTutorialRef = useRef(false);
   const [activeView, setActiveView] = useState<AppView>(() => loadPreferences().startupView);
   const [tabletDrawerOpen, setTabletDrawerOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
-  const [settingsCategory, setSettingsCategory] = useState<'models' | 'secrets' | 'workspace' | 'audio' | 'accounts' | 'data'>('models');
+  const [settingsCategory, setSettingsCategory] = useState<'models' | 'secrets' | 'workspace' | 'audio' | 'accounts' | 'data' | 'help'>('models');
   const [studioSyncState, setStudioSyncState] = useState<StudioSyncState>(loadStudioSyncState);
   const [syncRuntimeTokens, setSyncRuntimeTokens] = useState<Record<string, string>>({});
   const [stemModalOpen, setStemModalOpen] = useState(false);
@@ -299,6 +303,34 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-reduced-motion', prefs.reducedMotion ? 'true' : 'false');
   }, [prefs.reducedMotion]);
+
+  // Show the simple first-time tutorial once after library hydration unless opted out
+  useEffect(() => {
+    if (libraryLoading || autoOpenedTutorialRef.current) return;
+    autoOpenedTutorialRef.current = true;
+    if (!prefs.tutorialDismissed) {
+      setTutorialOpen(true);
+    }
+  }, [libraryLoading, prefs.tutorialDismissed]);
+
+  const handleGuideNavigate = useCallback((target: GuideActionLink['target']) => {
+    if (target.kind === 'view') {
+      setActiveView(target.view);
+      return;
+    }
+    if (target.kind === 'settings') {
+      setSettingsCategory(target.category);
+      setActiveView('settings');
+      return;
+    }
+    if (target.kind === 'linux-modal') {
+      setLinuxModalOpen(true);
+      return;
+    }
+    if (target.kind === 'tutorial') {
+      setTutorialOpen(true);
+    }
+  }, []);
 
   // Unlock Web Audio hardware playback on first user gesture (required on iOS Safari & mobile Chrome)
   useEffect(() => {
@@ -2685,6 +2717,7 @@ export default function App() {
             byokSessionId={byokSessionId}
             byokVault={byokVault}
             activeModel={activeAiModel}
+            roleSkills={studioSyncState.roleSkills}
             onSelectActiveModel={setActiveAiModel}
             onOpenSettings={() => setActiveView('settings')}
           />
@@ -2881,6 +2914,8 @@ export default function App() {
           onOpenStudioSync={() => setActiveView('write')}
           onBackToStudio={() => setActiveView('studio')}
           onNotify={notify}
+          onReplayTutorial={() => setTutorialOpen(true)}
+          onNavigateGuide={handleGuideNavigate}
           initialCategory={settingsCategory}
           extraPanels={{
             prefs,
@@ -2971,6 +3006,7 @@ export default function App() {
         byokSessionId={byokSessionId}
         byokVault={byokVault}
         activeModel={activeAiModel}
+        roleSkills={studioSyncState.roleSkills}
         onSelectActiveModel={setActiveAiModel}
         onOpenSettings={() => {
           setComposeOpen(false);
@@ -3041,6 +3077,25 @@ export default function App() {
         open={googlePickerModalOpen}
         onClose={() => setGooglePickerModalOpen(false)}
         {...googleDrivePanelProps}
+      />
+
+      <WelcomeTutorialModal
+        open={tutorialOpen}
+        initiallyDismissed={prefs.tutorialDismissed}
+        onComplete={(dontShowAgain) => {
+          setTutorialOpen(false);
+          if (dontShowAgain && !prefs.tutorialDismissed) {
+            updatePrefs({ tutorialDismissed: true });
+          }
+        }}
+        onSkip={(dontShowAgain) => {
+          setTutorialOpen(false);
+          if (dontShowAgain && !prefs.tutorialDismissed) {
+            updatePrefs({ tutorialDismissed: true });
+            notify('Tutorial skipped. Replay or browse Help & Guide anytime in Settings.');
+          }
+        }}
+        onNavigate={handleGuideNavigate}
       />
 
       {/* Offline Banner */}

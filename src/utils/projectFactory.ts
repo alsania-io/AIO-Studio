@@ -13,6 +13,10 @@ import {
   normalizeBaseForOpenAi,
   providerTokenKey,
 } from '../types/studioSync';
+import {
+  type RoleSkillsOverrides,
+  resolveRoleSystemPrompt,
+} from './roleSkills';
 
 export interface CreateSongInput {
   mode: 'blank' | 'demo' | 'idea-simple' | 'idea-custom';
@@ -257,14 +261,19 @@ async function tryDraftLyricsWithModel(
   bpm: number,
   keySignature: string,
   runtimeTokens: Record<string, string>,
-  byokSessionId?: string | null
+  byokSessionId?: string | null,
+  roleSkills?: RoleSkillsOverrides
 ): Promise<string | null> {
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), 10000);
   try {
-    const sysPrompt =
-      `Write concise, singable song lyrics for a song at ${bpm} BPM in ${keySignature}. Use [Verse 1], [Chorus], and [Bridge] section headers. Return lyrics only.`;
-    const userPrompt = `Song idea: ${prompt}`;
+    const modelOverride = model.settings?.systemPromptOverride?.trim() || undefined;
+    const sysPrompt = resolveRoleSystemPrompt('lyrics', {
+      overrides: roleSkills,
+      subSkill: 'default',
+      modelOverride,
+    });
+    const userPrompt = `Write lyrics for a song at ${bpm} BPM in ${keySignature}. Song idea: ${prompt}`;
 
     if (model.protocol === 'byok-proxy') {
       const res = await fetch('/api/studio-sync/text', {
@@ -275,10 +284,12 @@ async function tryDraftLyricsWithModel(
         },
         body: JSON.stringify({
           mode: 'lyrics',
-          prompt: userPrompt,
+          prompt,
           bpm,
           keySignature,
-          providerId: model.byokProviderId || (model.source === 'server-gemini' ? 'server-gemini' : 'openai'),
+          customSkill: roleSkills?.lyrics,
+          modelOverride,
+          providerId: model.byokProviderId || (model.source === 'server-gemini' ? 'server-gemini' : 'auto'),
           modelId: model.modelId,
         }),
         signal: controller.signal,
@@ -419,7 +430,8 @@ export async function createSongProject(input: CreateSongInput): Promise<CreateS
       bpm,
       keySignature,
       input.runtimeTokens || {},
-      input.byokSessionId
+      input.byokSessionId,
+      input.syncState?.roleSkills
     );
     if (generated) {
       return {

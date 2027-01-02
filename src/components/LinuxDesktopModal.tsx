@@ -193,8 +193,22 @@ StartupWMClass=aio-studio
             </div>
           </div>
 
-          <div className="rounded-lg border border-[#252C3B] bg-[#0E1219] p-3 text-[11px] text-[#8B95A7]">
-            Local installation script and desktop entry files are included in the repository under <code className="text-[#C5CCD8]">linux/</code> and <code className="text-[#C5CCD8]">Makefile</code> (<code className="text-[#C5CCD8]">make linux-desktop</code> installs the launcher to <code className="text-[#C5CCD8]">~/.local/share/applications/</code>).
+          <div className="rounded-lg border border-[#252C3B] bg-[#0E1219] p-3.5 space-y-2 text-[11px] text-[#8B95A7]">
+            <div className="font-medium text-[#E6E9EF]">Zero-Terminal Desktop &amp; Mobile Packaging</div>
+            <ul className="space-y-1 leading-relaxed">
+              <li>
+                <span className="text-[#C5CCD8]">One-Click Launchers (<code className="text-emerald-300">launchers/</code>):</span>{' '}
+                Double-click Start/Stop scripts for Linux (<code className="text-[#C5CCD8]">.desktop</code> via <code className="text-[#C5CCD8]">make launchers-install</code>), macOS (<code className="text-[#C5CCD8]">.command</code>), and Windows (<code className="text-[#C5CCD8]">.bat</code>).
+              </li>
+              <li>
+                <span className="text-[#C5CCD8]">Electron Tray App (<code className="text-emerald-300">electron/</code>):</span>{' '}
+                Native desktop window with system tray Start / Stop / Restart / Quit controls and embedded loopback server (<code className="text-[#C5CCD8]">make electron-dev</code>, <code className="text-[#C5CCD8]">make electron-build</code>).
+              </li>
+              <li>
+                <span className="text-[#C5CCD8]">Capacitor Mobile (<code className="text-emerald-300">mobile/</code>):</span>{' '}
+                Native Android &amp; iOS app wrapper using HTTPS local WebView with no Termux required (<code className="text-[#C5CCD8]">make mobile-sync</code>).
+              </li>
+            </ul>
           </div>
         </div>
       </div>

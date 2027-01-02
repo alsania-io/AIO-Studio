@@ -6,6 +6,10 @@ import {
   sanitizeModalityList,
   type ModelModality,
 } from '../utils/modelModalities';
+import {
+  type RoleSkillsOverrides,
+  sanitizeRoleSkills,
+} from '../utils/roleSkills';
 
 export type SyncCapability = 'lyrics' | 'style' | 'music';
 export type SyncModelSource = 'local' | 'byok' | 'server-gemini';
@@ -118,6 +122,7 @@ export interface StudioSyncState {
   language: string;
   audioFormat: 'wav' | 'mp3' | 'flac';
   lyricSnapshots: LyricSnapshot[];
+  roleSkills?: RoleSkillsOverrides;
 }
 
 export const STUDIO_SYNC_STORAGE_KEY = 'acestudio-studio-sync-v1';
@@ -473,6 +478,7 @@ export function parseStudioSyncState(raw: unknown): StudioSyncState {
     language: typeof rec.language === 'string' ? rec.language.slice(0, 32) : 'English',
     audioFormat,
     lyricSnapshots,
+    roleSkills: sanitizeRoleSkills(rec.roleSkills),
   };
 }
 

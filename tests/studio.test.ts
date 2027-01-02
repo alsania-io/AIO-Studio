@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   chordSymbolToMidi,
   formatBarBeat,
@@ -32,6 +34,12 @@ import {
   trashEnvelope,
   wrapProjectEnvelope,
 } from '../src/types/library.ts';
+import {
+  GUIDE_TOPICS,
+  KEYBOARD_SHORTCUTS,
+  TUTORIAL_STEPS,
+  searchGuideTopics,
+} from '../src/data/projectGuide.ts';
 import { createSongProject } from '../src/utils/projectFactory.ts';
 import {
   MIN_PBKDF2_ITERATIONS,
@@ -57,6 +65,19 @@ import {
   rankMusicAutoCandidates,
   type SyncModelEntry,
 } from '../src/types/studioSync.ts';
+import {
+  DEFAULT_MUSIC_SKILL_CONFIG,
+  DEFAULT_ROLE_PROMPTS,
+  MAX_MUSIC_GUIDANCE_CHARS,
+  MAX_ROLE_SKILL_CHARS,
+  TOOLKIT_SKILL_ORDER,
+  buildMusicConditioning,
+  getRoleSkillBasePrompt,
+  hasAnyLyricSkillCustomization,
+  isRoleSkillCustomized,
+  resolveRoleSystemPrompt,
+  sanitizeRoleSkills,
+} from '../src/utils/roleSkills.ts';
 import {
   getCompatibleRoles,
   isModelCompatibleWithRole,
@@ -260,6 +281,7 @@ test('stem separator mono spectral mode isolates vocal band from sub-bass', () =
 });
 
 import {
+  BYOK_PROVIDER_LIST,
   deleteByokKeyEntry,
   extractJsonFromText,
   getByokKeyEntry,
@@ -271,11 +293,52 @@ import {
 } from '../server/byok.ts';
 
 test('BYOK provider allowlist and API key masking enforce safe boundaries', () => {
-  assert.equal(isByokProviderId('openai'), true);
-  assert.equal(isByokProviderId('anthropic'), true);
-  assert.equal(isByokProviderId('openrouter'), true);
+  assert.equal(BYOK_PROVIDER_LIST.length, 25);
+  for (const provider of BYOK_PROVIDER_LIST) {
+    assert.equal(isByokProviderId(provider.id), true, `Expected ${provider.id} to be allowlisted`);
+    const base = new URL(provider.baseUrl);
+    const docs = new URL(provider.docsUrl);
+    assert.equal(base.protocol, 'https:', `${provider.id} baseUrl must use HTTPS`);
+    assert.equal(docs.protocol, 'https:', `${provider.id} docsUrl must use HTTPS`);
+    assert.ok(!provider.baseUrl.endsWith('/'), `${provider.id} baseUrl must not end with trailing slash`);
+  }
+  for (const newId of [
+    'cohere',
+    'fireworks',
+    'cerebras',
+    'sambanova',
+    'deepinfra',
+    'novita',
+    'nebius',
+    'nvidia',
+    'huggingface',
+    'moonshot',
+    'zai',
+    'qwen',
+    'siliconflow',
+    'venice',
+    'hyperbolic',
+    'minimax',
+  ]) {
+    assert.equal(isByokProviderId(newId), true);
+  }
   assert.equal(isByokProviderId('http://127.0.0.1:8080'), false);
   assert.equal(isByokProviderId('__proto__'), false);
+
+  const hfModels = normalizeByokModels('huggingface', {
+    data: [
+      { id: 'meta-llama/Llama-3.3-70B-Instruct' },
+      { id: 'BAAI/bge-m3' },
+      { id: 'BAAI/bge-reranker-v2-m3' },
+      { id: 'Qwen/Qwen2.5-72B-Instruct' },
+    ],
+  });
+  assert.deepEqual(
+    hfModels.map((m) => m.id),
+    ['meta-llama/Llama-3.3-70B-Instruct', 'Qwen/Qwen2.5-72B-Instruct'].sort((a, b) =>
+      a.localeCompare(b)
+    )
+  );
 
   const masked = maskApiKey('sk-proj-1234567890abcdef');
   assert.ok(!masked.includes('1234567890'));
@@ -1523,3 +1586,292 @@ test('Role compatibility filtering hides models without the required output moda
     ['auto', 'gpt-4o']
   );
 });
+
+test('Role skills resolve defaults across lyrics, sub-skills, style, and compose', () => {
+  assert.equal(getRoleSkillBasePrompt('lyrics'), DEFAULT_ROLE_PROMPTS.lyrics);
+  assert.equal(
+    getRoleSkillBasePrompt('lyrics', undefined, 'syllables'),
+    DEFAULT_ROLE_PROMPTS.lyricsSyllables
+  );
+  for (const task of TOOLKIT_SKILL_ORDER) {
+    assert.equal(
+      getRoleSkillBasePrompt('lyrics', undefined, task),
+      DEFAULT_ROLE_PROMPTS.lyricsToolkit[task]
+    );
+  }
+  assert.equal(getRoleSkillBasePrompt('style'), DEFAULT_ROLE_PROMPTS.style);
+  assert.equal(getRoleSkillBasePrompt('compose'), DEFAULT_ROLE_PROMPTS.compose);
+});
+
+test('Role skills combine active role skill with per-model overrides', () => {
+  const combinedDefault = resolveRoleSystemPrompt('lyrics', {
+    modelOverride: 'Write in nocturnal cyberpunk imagery.',
+  });
+  assert.ok(combinedDefault.startsWith(DEFAULT_ROLE_PROMPTS.lyrics));
+  assert.ok(combinedDefault.includes('Additional model instructions:\nWrite in nocturnal cyberpunk imagery.'));
+
+  const customSkill = 'Always write concise four-bar verses with internal rhymes.';
+  const combinedCustom = resolveRoleSystemPrompt('lyrics', {
+    overrides: { lyrics: customSkill },
+    modelOverride: 'Favor minor-key melancholy.',
+  });
+  assert.equal(
+    combinedCustom,
+    `${customSkill}\n\nAdditional model instructions:\nFavor minor-key melancholy.`
+  );
+
+  const directOverride = resolveRoleSystemPrompt('style', {
+    overrides: { style: 'Saved style skill' },
+    customSkillText: 'Direct call skill',
+    modelOverride: 'Keep it under 220 characters.',
+  });
+  assert.equal(
+    directOverride,
+    'Direct call skill\n\nAdditional model instructions:\nKeep it under 220 characters.'
+  );
+
+  assert.equal(resolveRoleSystemPrompt('compose', { modelOverride: '   ' }), DEFAULT_ROLE_PROMPTS.compose);
+});
+
+test('Role skill customization detectors accurately track overrides', () => {
+  assert.equal(isRoleSkillCustomized('lyrics'), false);
+  assert.equal(hasAnyLyricSkillCustomization(), false);
+
+  const tkOnly = { lyricsToolkit: { hooks: 'Punchier 2-line hooks.' } };
+  assert.equal(isRoleSkillCustomized('lyrics', tkOnly, 'default'), false);
+  assert.equal(isRoleSkillCustomized('lyrics', tkOnly, 'hooks'), true);
+  assert.equal(isRoleSkillCustomized('lyrics', tkOnly, 'rhymes'), false);
+  assert.equal(hasAnyLyricSkillCustomization(tkOnly), true);
+
+  assert.equal(isRoleSkillCustomized('music', { music: { includeTempoKeyHints: true } }), false);
+  assert.equal(isRoleSkillCustomized('music', { music: { includeTempoKeyHints: false } }), true);
+  assert.equal(isRoleSkillCustomized('music', { music: { inferenceSteps: 16 } }), true);
+  assert.equal(isRoleSkillCustomized('style', { style: 'Analog warmth only.' }), true);
+  assert.equal(isRoleSkillCustomized('compose', { compose: 'Focus on pentatonic hooks.' }), true);
+});
+
+test('sanitizeRoleSkills trims blanks, caps strings, clamps numbers, and drops unknown keys', () => {
+  assert.equal(sanitizeRoleSkills(null), undefined);
+  assert.equal(sanitizeRoleSkills({ lyrics: '   ', style: '', unknown: 'ignored' }), undefined);
+
+  const sanitized = sanitizeRoleSkills({
+    lyrics: `  ${'a'.repeat(MAX_ROLE_SKILL_CHARS + 50)}  `,
+    lyricsSyllables: '  Keep syllable splits crisp.  ',
+    lyricsToolkit: {
+      hooks: '  Hook specialist  ',
+      wordplay: '   ',
+      bogusTask: 'should not persist',
+    },
+    style: 'Warm tape synthwave',
+    compose: '',
+    extraKey: 'dropped',
+    music: {
+      captionGuidance: `  ${'g'.repeat(MAX_MUSIC_GUIDANCE_CHARS + 40)}  `,
+      maxCaptionChars: 50,
+      inferenceSteps: 999,
+      guidanceScale: 0.1,
+      shift: 12,
+      includeTempoKeyHints: false,
+      unknownMusic: 123,
+    },
+  });
+
+  assert.ok(sanitized);
+  assert.equal(sanitized.lyrics?.length, MAX_ROLE_SKILL_CHARS);
+  assert.equal(sanitized.lyricsSyllables, 'Keep syllable splits crisp.');
+  assert.deepEqual(sanitized.lyricsToolkit, { hooks: 'Hook specialist' });
+  assert.equal(sanitized.style, 'Warm tape synthwave');
+  assert.equal(sanitized.compose, undefined);
+  assert.equal('extraKey' in sanitized, false);
+  assert.equal(sanitized.music?.captionGuidance?.length, MAX_MUSIC_GUIDANCE_CHARS);
+  assert.equal(sanitized.music?.maxCaptionChars, 120);
+  assert.equal(sanitized.music?.inferenceSteps, 120);
+  assert.equal(sanitized.music?.guidanceScale, 1);
+  assert.equal(sanitized.music?.shift, 8);
+  assert.equal(sanitized.music?.includeTempoKeyHints, false);
+  assert.equal('unknownMusic' in (sanitized.music ?? {}), false);
+});
+
+test('buildMusicConditioning formats captions, handles instrumental, and honors precedence', () => {
+  const basic = buildMusicConditioning(
+    {
+      prompt: '  "Dreamy   analog synthpop with lush reverb"  ',
+      lyrics: '[Verse]\nNeon rain',
+      instrumental: false,
+      bpm: 118,
+      keySignature: 'F# minor',
+      language: 'English',
+      durationSeconds: 90,
+    },
+    {
+      music: {
+        captionGuidance: 'Wide stereo mix, crisp drums',
+        maxCaptionChars: 120,
+        inferenceSteps: 24,
+        guidanceScale: 3.5,
+        shift: 2.5,
+        includeTempoKeyHints: true,
+      },
+    }
+  );
+  assert.ok(!basic.caption.startsWith('"'));
+  assert.ok(!basic.caption.includes('   '));
+  assert.ok(basic.caption.includes('Wide stereo mix, crisp drums'));
+  assert.ok(basic.caption.includes('118 BPM'));
+  assert.ok(basic.caption.includes('F# minor'));
+  assert.ok(basic.caption.length <= 120);
+  assert.equal(basic.lyrics, '[Verse]\nNeon rain');
+  assert.equal(basic.vocalLanguage, 'en');
+  assert.equal(basic.inferenceSteps, 24);
+  assert.equal(basic.guidanceScale, 3.5);
+  assert.equal(basic.shift, 2.5);
+  assert.equal(basic.seed, -1);
+
+  const noDuplicate = buildMusicConditioning(
+    {
+      prompt: 'Crisp funk groove at 112 BPM in E minor. Warm analog bass',
+      lyrics: 'Should be replaced',
+      instrumental: true,
+      bpm: 112,
+      keySignature: 'E minor',
+      language: 'Spanish',
+      durationSeconds: 60,
+      modelSettings: { inferenceSteps: 12, seed: 42 },
+    },
+    {
+      music: {
+        captionGuidance: 'Warm analog bass',
+        inferenceSteps: 28,
+        guidanceScale: 4.0,
+        shift: 2.0,
+        includeTempoKeyHints: true,
+      },
+    }
+  );
+  assert.equal(noDuplicate.caption.match(/Warm analog bass/gi)?.length, 1);
+  assert.equal(noDuplicate.caption.match(/112 BPM/gi)?.length, 1);
+  assert.equal(noDuplicate.caption.match(/E minor/gi)?.length, 1);
+  assert.equal(noDuplicate.lyrics, '[Instrumental]');
+  assert.equal(noDuplicate.vocalLanguage, 'sp');
+  assert.equal(noDuplicate.inferenceSteps, 12);
+  assert.equal(noDuplicate.guidanceScale, 4.0);
+  assert.equal(noDuplicate.shift, 2.0);
+  assert.equal(noDuplicate.seed, 42);
+
+  const trimmed = buildMusicConditioning(
+    {
+      prompt:
+        'Atmospheric cinematic downtempo ambient score featuring warm cello swells, shimmering tape delays, dusty brushed percussion, subtle modular arpeggios, intimate room acoustics, and slow dynamic build',
+      lyrics: '',
+      instrumental: true,
+      bpm: 72,
+      keySignature: 'D minor',
+      language: 'English',
+      durationSeconds: 45,
+    },
+    { music: { maxCaptionChars: 120, includeTempoKeyHints: false } }
+  );
+  assert.ok(trimmed.caption.length <= 120);
+  assert.ok(!trimmed.caption.includes('72 BPM'));
+  assert.ok(!/[,;:\-–\s]$/.test(trimmed.caption));
+
+  const defaults = buildMusicConditioning({
+    prompt: 'Clean acoustic ballad',
+    lyrics: 'Hello world',
+    instrumental: false,
+    bpm: 88,
+    keySignature: 'G major',
+    language: 'English',
+    durationSeconds: 60,
+  });
+  assert.equal(defaults.inferenceSteps, DEFAULT_MUSIC_SKILL_CONFIG.inferenceSteps);
+  assert.equal(defaults.guidanceScale, DEFAULT_MUSIC_SKILL_CONFIG.guidanceScale);
+  assert.equal(defaults.shift, DEFAULT_MUSIC_SKILL_CONFIG.shift);
+});
+
+test('parseStudioSyncState preserves sanitized roleSkills and drops invalid overrides', () => {
+  const parsed = parseStudioSyncState({
+    ...DEFAULT_STUDIO_SYNC_STATE,
+    roleSkills: {
+      lyrics: '  Story-driven songwriting.  ',
+      music: { inferenceSteps: 20, guidanceScale: 3.0, captionGuidance: 'Clean master' },
+      style: '   ',
+    },
+  });
+  assert.deepEqual(parsed.roleSkills, {
+    lyrics: 'Story-driven songwriting.',
+    music: { inferenceSteps: 20, guidanceScale: 3.0, captionGuidance: 'Clean master' },
+  });
+
+  const empty = parseStudioSyncState({
+    ...DEFAULT_STUDIO_SYNC_STATE,
+    roleSkills: { lyrics: '   ', music: {} },
+  });
+  assert.equal(empty.roleSkills, undefined);
+});
+
+test('Zero-terminal Electron tray app, Capacitor mobile wrapper, and desktop launchers enforce safe defaults', () => {
+  const electronMain = fs.readFileSync(path.resolve('electron/main.cjs'), 'utf8');
+  const electronPreload = fs.readFileSync(path.resolve('electron/preload.cjs'), 'utf8');
+  assert.ok(electronMain.includes('contextIsolation: true'));
+  assert.ok(electronMain.includes('nodeIntegration: false'));
+  assert.ok(electronMain.includes('sandbox: true'));
+  assert.ok(electronMain.includes('shell: false'));
+  assert.ok(electronMain.includes("const HOST = '127.0.0.1'"));
+  assert.ok(electronMain.includes('ELECTRON_RUN_AS_NODE'));
+  assert.ok(electronMain.includes('new Tray('));
+  assert.ok(electronMain.includes('setWindowOpenHandler'));
+  assert.ok(electronPreload.includes("contextBridge.exposeInMainWorld('aioDesktop'"));
+
+  const capConfig = JSON.parse(fs.readFileSync(path.resolve('capacitor.config.json'), 'utf8')) as {
+    appId: string;
+    webDir: string;
+    server?: { androidScheme?: string; iosScheme?: string; cleartext?: boolean };
+  };
+  assert.equal(capConfig.webDir, 'dist');
+  assert.equal(capConfig.server?.androidScheme, 'https');
+  assert.equal(capConfig.server?.iosScheme, 'https');
+  assert.equal(capConfig.server?.cleartext, false);
+
+  for (const rel of [
+    'launchers/start-aio-studio.sh',
+    'launchers/stop-aio-studio.sh',
+    'launchers/install-launchers.sh',
+    'launchers/Start-AIO-Studio.command',
+    'launchers/Stop-AIO-Studio.command',
+    'launchers/Start-AIO-Studio.bat',
+    'launchers/Stop-AIO-Studio.bat',
+    'electron/electron-builder.yml',
+    'electron/package.json',
+    'mobile/package.json',
+    'mobile/sync-mobile.sh',
+  ]) {
+    assert.ok(fs.existsSync(path.resolve(rel)), `Missing expected file: ${rel}`);
+  }
+});
+
+test('First-time tutorial defaults and Settings Help & Guide search cover all studio domains', () => {
+  assert.equal(DEFAULT_STUDIO_PREFERENCES.tutorialDismissed, false);
+  assert.ok(TUTORIAL_STEPS.length >= 4);
+  assert.ok(KEYBOARD_SHORTCUTS.some((s) => s.keys === 'Space'));
+
+  const all = searchGuideTopics(GUIDE_TOPICS, '', 'all');
+  assert.equal(all.length, GUIDE_TOPICS.length);
+
+  const melismaMatches = searchGuideTopics(GUIDE_TOPICS, 'melisma', 'all');
+  assert.ok(melismaMatches.some((t) => t.id === 'piano-roll-lyrics'));
+
+  const localServerMatches = searchGuideTopics(GUIDE_TOPICS, 'ollama cors', 'ai-skills');
+  assert.ok(localServerMatches.some((t) => t.id === 'local-models'));
+
+  const packagingMatches = searchGuideTopics(GUIDE_TOPICS, 'electron capacitor', 'desktop-mobile');
+  assert.ok(packagingMatches.some((t) => t.id === 'desktop-mobile-packaging'));
+
+  const securityMatches = searchGuideTopics(GUIDE_TOPICS, 'aes passphrase', 'security-data');
+  assert.ok(securityMatches.some((t) => t.id === 'secret-store'));
+
+  const noMatches = searchGuideTopics(GUIDE_TOPICS, 'nonexistent-xyz-term', 'all');
+  assert.equal(noMatches.length, 0);
+});
+
+

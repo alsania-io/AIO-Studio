@@ -14,7 +14,23 @@ export type ByokProviderId =
   | 'mistral'
   | 'deepseek'
   | 'together'
-  | 'xai';
+  | 'xai'
+  | 'cohere'
+  | 'fireworks'
+  | 'cerebras'
+  | 'sambanova'
+  | 'deepinfra'
+  | 'novita'
+  | 'nebius'
+  | 'nvidia'
+  | 'huggingface'
+  | 'moonshot'
+  | 'zai'
+  | 'qwen'
+  | 'siliconflow'
+  | 'venice'
+  | 'hyperbolic'
+  | 'minimax';
 
 export interface ByokProviderMeta {
   id: ByokProviderId;
