@@ -4,8 +4,24 @@ import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
+import { ProviderError as ProviderError2 } from "@alsania-io/ai-router";
 
-// server/acemusic.ts
+// server/aiRouter.ts
+import {
+  AdaptiveHealthStrategy,
+  BaseProvider,
+  CapabilityRouter,
+  CircuitBreaker,
+  EventBus,
+  MemoryConfigurationSource,
+  MetricsTracker,
+  NoProviderAvailableError,
+  ProviderError,
+  QuotaTracker,
+  Registry
+} from "@alsania-io/ai-router";
+
+// server/byok.ts
 import crypto from "node:crypto";
 
 // src/utils/modelModalities.ts
@@ -360,400 +376,7 @@ function resolveModelModalities(inputModalities, outputModalities, modelId, cont
   };
 }
 
-// server/acemusic.ts
-var ACEMUSIC_PROVIDERS = {
-  acemusic: {
-    id: "acemusic",
-    label: "ACE Music Official (api.acemusic.ai)",
-    baseUrl: "https://api.acemusic.ai"
-  },
-  acedata: {
-    id: "acedata",
-    label: "Ace Data Cloud (api.acedata.cloud)",
-    baseUrl: "https://api.acedata.cloud"
-  }
-};
-var ACE_STEP_XL_MODELS = [
-  {
-    id: "acestep-v15-xl-turbo",
-    name: "ACE-Step 1.5 XL Turbo",
-    description: "Distilled 4B DiT model for fast 8-step generation with baked-in guidance (CFG locked to 1.0).",
-    huggingFaceRepo: "ACE-Step/acestep-v15-xl-turbo",
-    parameters: "4B DiT",
-    maxDurationSec: 240,
-    defaultSteps: 8,
-    defaultGuidanceScale: 1,
-    defaultShift: 3,
-    supportsCfg: false,
-    supportedTasks: ["text2music"],
-    vramHint: "12\u201320 GB VRAM",
-    tier: "xl-turbo",
-    capabilities: ["Text-to-Music", "Lyrics", "8-Step Fast"],
-    inputModalities: ["text"],
-    outputModalities: ["audio"]
-  },
-  {
-    id: "acestep-v15-xl-sft",
-    name: "ACE-Step 1.5 XL SFT",
-    description: "Supervised fine-tuned 4B DiT model for studio-grade vocal clarity, mix balance, and dynamic phrasing.",
-    huggingFaceRepo: "ACE-Step/acestep-v15-xl-sft",
-    parameters: "4B DiT",
-    maxDurationSec: 240,
-    defaultSteps: 50,
-    defaultGuidanceScale: 7,
-    defaultShift: 3,
-    supportsCfg: true,
-    supportedTasks: ["text2music"],
-    vramHint: "16\u201324 GB VRAM",
-    tier: "xl-sft",
-    capabilities: ["Text-to-Music", "Lyrics", "Studio CFG"],
-    inputModalities: ["text"],
-    outputModalities: ["audio"]
-  },
-  {
-    id: "acestep-v15-xl-base",
-    name: "ACE-Step 1.5 XL Base",
-    description: "Full foundation 4B DiT model unlocking covers, section repainting, and stem extraction workflows.",
-    huggingFaceRepo: "ACE-Step/acestep-v15-xl-base",
-    parameters: "4B DiT",
-    maxDurationSec: 240,
-    defaultSteps: 50,
-    defaultGuidanceScale: 7,
-    defaultShift: 3,
-    supportsCfg: true,
-    supportedTasks: ["text2music", "cover", "repaint", "extract"],
-    vramHint: "16\u201324 GB VRAM",
-    tier: "xl-base",
-    capabilities: ["Text-to-Music", "Cover", "Repaint", "Extract"],
-    inputModalities: ["text", "audio"],
-    outputModalities: ["audio"]
-  }
-];
-function isAceStepXlTurbo(modelId) {
-  return /turbo/i.test(modelId);
-}
-function buildAceStepPayload(input, aiToken) {
-  const model = String(input.model || "acestep-v15-xl-turbo").trim().slice(0, 120);
-  const turbo = isAceStepXlTurbo(model);
-  const allowedTasks = ["text2music", "cover", "repaint", "extract"];
-  const taskType = allowedTasks.includes(input.taskType || "text2music") ? input.taskType : "text2music";
-  const allowedFormats = ["wav", "mp3", "flac"];
-  const audioFormat = allowedFormats.includes(input.audioFormat || "wav") ? input.audioFormat : "wav";
-  const defaultSteps = turbo ? 8 : 50;
-  const inferenceSteps = Math.min(
-    turbo ? 20 : 120,
-    Math.max(1, Math.round(Number(input.inferenceSteps) || defaultSteps))
-  );
-  const guidanceScale = turbo ? 1 : Math.min(15, Math.max(1, Number(input.guidanceScale) || 7));
-  const shift = Math.min(8, Math.max(0.5, Number(input.shift) || 3));
-  const seed = Number.isFinite(Number(input.seed)) ? Math.round(Number(input.seed)) : -1;
-  const bpm = Math.min(220, Math.max(40, Math.round(Number(input.bpm) || 104)));
-  const audioDuration = Math.min(240, Math.max(10, Number(input.durationSeconds) || 30));
-  const caption = String(input.prompt || "").trim().slice(0, 600);
-  const lyrics = input.instrumental ? "[Instrumental]" : String(input.lyrics || "").trim().slice(0, 3e3);
-  const keyScale = String(input.keySignature || "A minor").trim().slice(0, 32);
-  const vocalLanguage = String(input.language || "en").trim().slice(0, 16);
-  const payload = {
-    model,
-    prompt: caption,
-    caption,
-    lyrics,
-    bpm,
-    key_scale: keyScale,
-    audio_duration: audioDuration,
-    vocal_language: vocalLanguage,
-    task_type: taskType,
-    inference_steps: inferenceSteps,
-    guidance_scale: guidanceScale,
-    shift,
-    seed,
-    thinking: input.thinking !== false,
-    audio_format: audioFormat
-  };
-  if (aiToken) {
-    payload.ai_token = aiToken;
-  }
-  return payload;
-}
-var SESSION_TTL_MS = 24 * 60 * 60 * 1e3;
-var MAX_SESSIONS = 500;
-var ALLOWED_AUDIO_HOST_SUFFIXES = [".acemusic.ai", ".acedata.cloud"];
-var ALLOWED_AUDIO_HOSTS = /* @__PURE__ */ new Set([
-  "acemusic.ai",
-  "api.acemusic.ai",
-  "cdn.acemusic.ai",
-  "storage.acemusic.ai",
-  "api.acedata.cloud",
-  "cdn.acedata.cloud",
-  "acedata.cloud"
-]);
-var PRIVATE_HOST_REGEX = /^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|169\.254\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|0\.0\.0\.0|\[?::1\]?)$/i;
-var sessions = /* @__PURE__ */ new Map();
-function pruneExpiredSessions(now = Date.now()) {
-  for (const [id, session] of sessions) {
-    if (session.expiresAt <= now) {
-      sessions.delete(id);
-    }
-  }
-}
-function createAceMusicSession(token, providerId, baseUrl) {
-  const now = Date.now();
-  pruneExpiredSessions(now);
-  if (sessions.size >= MAX_SESSIONS) {
-    const oldestKey = sessions.keys().next().value;
-    if (oldestKey) sessions.delete(oldestKey);
-  }
-  const sessionId = crypto.randomBytes(32).toString("hex");
-  const session = {
-    token,
-    providerId,
-    baseUrl,
-    createdAt: now,
-    expiresAt: now + SESSION_TTL_MS
-  };
-  sessions.set(sessionId, session);
-  return { sessionId, session };
-}
-function getAceMusicSession(sessionId) {
-  if (!sessionId) return null;
-  const session = sessions.get(sessionId);
-  if (!session) return null;
-  if (session.expiresAt <= Date.now()) {
-    sessions.delete(sessionId);
-    return null;
-  }
-  return session;
-}
-function deleteAceMusicSession(sessionId) {
-  if (!sessionId) return false;
-  return sessions.delete(sessionId);
-}
-function extractBearerToken(headerValue) {
-  if (!headerValue) return null;
-  const match = headerValue.match(/^Bearer\s+([A-Za-z0-9._~+/=-]+)$/);
-  return match ? match[1] : null;
-}
-function resolveProvider(providerInput) {
-  if (providerInput === "acedata") return ACEMUSIC_PROVIDERS.acedata;
-  return ACEMUSIC_PROVIDERS.acemusic;
-}
-function isAllowedAudioUrl(rawUrl) {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== "https:") return false;
-    const host = parsed.hostname.toLowerCase();
-    if (PRIVATE_HOST_REGEX.test(host)) return false;
-    if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(":")) return false;
-    if (ALLOWED_AUDIO_HOSTS.has(host)) return true;
-    return ALLOWED_AUDIO_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
-  } catch {
-    return false;
-  }
-}
-function normalizeModelsResponse(payload) {
-  if (!payload || typeof payload !== "object") return [];
-  const record = payload;
-  const rawList = (Array.isArray(record.data) ? record.data : null) || (Array.isArray(record.models) ? record.models : null) || (Array.isArray(payload) ? payload : null) || [];
-  const models = [];
-  for (const item of rawList) {
-    if (typeof item === "string" && item.trim()) {
-      const id2 = item.trim();
-      const modalities2 = extractModalitiesFromPayload({ id: id2 }, { protocol: "acestep" });
-      models.push({
-        id: id2,
-        name: id2,
-        description: "Online ACE Music model",
-        capabilities: ["Text-to-Music", "Lyrics"],
-        inputModalities: modalities2.inputModalities,
-        outputModalities: modalities2.outputModalities
-      });
-      continue;
-    }
-    if (!item || typeof item !== "object") continue;
-    const m = item;
-    const id = String(m.id || m.model || m.name || "").trim();
-    if (!id) continue;
-    const caps = Array.isArray(m.capabilities) ? m.capabilities.map(String).slice(0, 6) : ["Text-to-Music", "Lyrics"];
-    const modalities = extractModalitiesFromPayload(
-      { ...m, id },
-      { protocol: "acestep", supportedTasks: caps }
-    );
-    models.push({
-      id,
-      name: String(m.name || m.display_name || id).trim(),
-      description: String(m.description || "Online ACE Music generation model").slice(0, 180),
-      maxDurationSec: typeof m.max_duration === "number" ? m.max_duration : void 0,
-      capabilities: caps,
-      inputModalities: modalities.inputModalities,
-      outputModalities: modalities.outputModalities
-    });
-  }
-  return models;
-}
-function normalizeTaskResult(taskId, payload) {
-  const root = payload && typeof payload === "object" ? payload : {};
-  const dataField = root.data;
-  const entry = Array.isArray(dataField) ? dataField[0] || {} : dataField && typeof dataField === "object" ? dataField : root;
-  const statusVal = entry.status ?? root.status;
-  let status = "processing";
-  if (statusVal === 1 || statusVal === "succeeded" || statusVal === "success" || statusVal === "completed" || statusVal === "done") {
-    status = "succeeded";
-  } else if (statusVal === 2 || statusVal === "failed" || statusVal === "error" || statusVal === "cancelled") {
-    status = "failed";
-  } else if (statusVal === 0 || statusVal === "queued" || statusVal === "pending") {
-    status = "queued";
-  }
-  const audioUrls = [];
-  const pushUrl = (candidate) => {
-    if (typeof candidate === "string" && /^https?:\/\//i.test(candidate.trim())) {
-      audioUrls.push(candidate.trim());
-    }
-  };
-  if (typeof entry.result === "string") {
-    try {
-      const parsedResult = JSON.parse(entry.result);
-      if (Array.isArray(parsedResult)) {
-        for (const r of parsedResult) {
-          if (r && typeof r === "object") {
-            const rr = r;
-            pushUrl(rr.file || rr.url || rr.audio_url);
-          }
-        }
-      }
-    } catch {
-    }
-  } else if (Array.isArray(entry.result)) {
-    for (const r of entry.result) {
-      if (r && typeof r === "object") {
-        const rr = r;
-        pushUrl(rr.file || rr.url || rr.audio_url);
-      }
-    }
-  }
-  pushUrl(entry.audio_url);
-  pushUrl(entry.output_url);
-  pushUrl(entry.url);
-  if (Array.isArray(entry.audio_urls)) {
-    for (const u of entry.audio_urls) pushUrl(u);
-  }
-  if (Array.isArray(entry.files)) {
-    for (const f of entry.files) {
-      if (typeof f === "string") pushUrl(f);
-      else if (f && typeof f === "object") {
-        const fo = f;
-        pushUrl(fo.url || fo.file || fo.audio_url);
-      }
-    }
-  }
-  const errorMsg = status === "failed" ? String(entry.error || entry.message || root.error || root.message || "Generation failed upstream.") : void 0;
-  return {
-    taskId,
-    status,
-    audioUrls,
-    error: errorMsg,
-    rawStatus: statusVal
-  };
-}
-async function fetchUpstreamModels(baseUrl, token) {
-  const cleanBase = baseUrl.replace(/\/+$/, "").replace(/\/v1$/i, "");
-  const paths = ["/v1/models", "/models"];
-  let lastError = "Unable to reach ACE Music models endpoint.";
-  for (const p of paths) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1e4);
-    try {
-      const res = await fetch(`${cleanBase}${p}`, {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/json"
-        },
-        signal: controller.signal
-      });
-      clearTimeout(timer);
-      if (res.status === 401 || res.status === 403) {
-        throw new Error(`Authentication rejected by ${cleanBase} (HTTP ${res.status}). Check your account token.`);
-      }
-      if (res.ok) {
-        const json = await res.json();
-        return normalizeModelsResponse(json);
-      }
-      if (res.status === 404) {
-        lastError = `Endpoint ${p} returned 404 on ${cleanBase}.`;
-        continue;
-      }
-      const rawText = (await res.text().catch(() => "")).slice(0, 400);
-      let friendlyMsg = rawText;
-      try {
-        const parsed = JSON.parse(rawText);
-        if (typeof parsed.error === "object" && parsed.error?.message) friendlyMsg = parsed.error.message;
-        else if (typeof parsed.error === "string") friendlyMsg = parsed.error;
-        else if (parsed.message) friendlyMsg = parsed.message;
-      } catch {
-      }
-      lastError = `Upstream HTTP ${res.status}${friendlyMsg ? `: ${friendlyMsg}` : ""}`;
-      if (res.status === 410) {
-        throw new Error(lastError);
-      }
-    } catch (err) {
-      clearTimeout(timer);
-      if (err instanceof Error && (err.message.startsWith("Authentication rejected") || err.message.startsWith("Upstream HTTP 410"))) {
-        throw err;
-      }
-      if (err instanceof Error && err.name === "AbortError") {
-        lastError = `Request timed out connecting to ${cleanBase}.`;
-      } else {
-        lastError = err instanceof Error ? err.message : "Network error reaching ACE Music API.";
-      }
-    }
-  }
-  throw new Error(lastError);
-}
-function resolveActiveCredentials(authHeader) {
-  const sessionId = extractBearerToken(authHeader);
-  const session = getAceMusicSession(sessionId);
-  if (session) {
-    return {
-      token: session.token,
-      baseUrl: session.baseUrl,
-      source: "session",
-      providerId: session.providerId
-    };
-  }
-  const envKey = process.env.ACEMUSIC_API_KEY?.trim();
-  if (envKey) {
-    const rawBase = process.env.ACEMUSIC_API_BASE?.trim() || ACEMUSIC_PROVIDERS.acemusic.baseUrl;
-    const providerId = rawBase.includes("acedata.cloud") ? "acedata" : "acemusic";
-    return {
-      token: envKey,
-      baseUrl: rawBase.replace(/\/+$/, ""),
-      source: "env",
-      providerId
-    };
-  }
-  return null;
-}
-
-// server.ts
-import { ProviderError as ProviderError2 } from "@alsania-io/ai-router";
-
-// server/aiRouter.ts
-import {
-  AdaptiveHealthStrategy,
-  BaseProvider,
-  CapabilityRouter,
-  CircuitBreaker,
-  EventBus,
-  MemoryConfigurationSource,
-  MetricsTracker,
-  NoProviderAvailableError,
-  ProviderError,
-  QuotaTracker,
-  Registry
-} from "@alsania-io/ai-router";
-
 // server/byok.ts
-import crypto2 from "node:crypto";
 var BYOK_PROVIDERS = {
   openai: {
     id: "openai",
@@ -835,11 +458,155 @@ var BYOK_PROVIDERS = {
     docsUrl: "https://console.x.ai/",
     keyHint: "xai-...",
     description: "Grok models via OpenAI-compatible API"
+  },
+  cohere: {
+    id: "cohere",
+    name: "Cohere",
+    protocol: "openai",
+    baseUrl: "https://api.cohere.com/compatibility/v1",
+    docsUrl: "https://dashboard.cohere.com/api-keys",
+    keyHint: "cohere key",
+    description: "Command A, Command R+, and enterprise language models"
+  },
+  fireworks: {
+    id: "fireworks",
+    name: "Fireworks AI",
+    protocol: "openai",
+    baseUrl: "https://api.fireworks.ai/inference/v1",
+    docsUrl: "https://fireworks.ai/account/api-keys",
+    keyHint: "fw_...",
+    description: "Fast serverless Llama, Qwen, DeepSeek, and GLM inference"
+  },
+  cerebras: {
+    id: "cerebras",
+    name: "Cerebras",
+    protocol: "openai",
+    baseUrl: "https://api.cerebras.ai/v1",
+    docsUrl: "https://cloud.cerebras.ai/",
+    keyHint: "csk-...",
+    description: "Wafer-scale ultra-fast open-weight inference"
+  },
+  sambanova: {
+    id: "sambanova",
+    name: "SambaNova",
+    protocol: "openai",
+    baseUrl: "https://api.sambanova.ai/v1",
+    docsUrl: "https://cloud.sambanova.ai/apis",
+    keyHint: "sambanova key",
+    description: "High-throughput RDU-accelerated Llama and DeepSeek models"
+  },
+  deepinfra: {
+    id: "deepinfra",
+    name: "DeepInfra",
+    protocol: "openai",
+    baseUrl: "https://api.deepinfra.com/v1/openai",
+    docsUrl: "https://deepinfra.com/dash/api_keys",
+    keyHint: "deepinfra key",
+    description: "Cost-effective hosted open-weight LLM and vision catalog"
+  },
+  novita: {
+    id: "novita",
+    name: "Novita AI",
+    protocol: "openai",
+    baseUrl: "https://api.novita.ai/openai/v1",
+    docsUrl: "https://novita.ai/settings/key-management",
+    keyHint: "sk_...",
+    description: "Serverless open-source chat, reasoning, and multimodal models"
+  },
+  nebius: {
+    id: "nebius",
+    name: "Nebius Token Factory",
+    protocol: "openai",
+    baseUrl: "https://api.tokenfactory.nebius.com/v1",
+    docsUrl: "https://studio.nebius.com/settings/api-keys",
+    keyHint: "nebius key",
+    description: "High-throughput European cloud for frontier open models"
+  },
+  nvidia: {
+    id: "nvidia",
+    name: "NVIDIA NIM",
+    protocol: "openai",
+    baseUrl: "https://integrate.api.nvidia.com/v1",
+    docsUrl: "https://build.nvidia.com/settings/api-keys",
+    keyHint: "nvapi-...",
+    description: "Nemotron and partner models via NVIDIA API Catalog"
+  },
+  huggingface: {
+    id: "huggingface",
+    name: "Hugging Face",
+    protocol: "openai",
+    baseUrl: "https://router.huggingface.co/v1",
+    docsUrl: "https://huggingface.co/settings/tokens",
+    keyHint: "hf_...",
+    description: "Unified Inference Providers router for open models"
+  },
+  moonshot: {
+    id: "moonshot",
+    name: "Moonshot AI (Kimi)",
+    protocol: "openai",
+    baseUrl: "https://api.moonshot.ai/v1",
+    docsUrl: "https://platform.moonshot.ai/console/api-keys",
+    keyHint: "sk-...",
+    description: "Long-context Kimi language and reasoning models"
+  },
+  zai: {
+    id: "zai",
+    name: "Z.ai (GLM)",
+    protocol: "openai",
+    baseUrl: "https://api.z.ai/api/paas/v4",
+    docsUrl: "https://z.ai/manage-apikey/apikey-list",
+    keyHint: "z.ai key",
+    description: "Official GLM family for chat, coding, and reasoning"
+  },
+  qwen: {
+    id: "qwen",
+    name: "Alibaba Cloud (Qwen)",
+    protocol: "openai",
+    baseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    docsUrl: "https://modelstudio.console.alibabacloud.com/",
+    keyHint: "sk-...",
+    description: "Qwen Max, Plus, Flash, and Coder via Model Studio"
+  },
+  siliconflow: {
+    id: "siliconflow",
+    name: "SiliconFlow",
+    protocol: "openai",
+    baseUrl: "https://api.siliconflow.com/v1",
+    docsUrl: "https://cloud.siliconflow.com/account/ak",
+    keyHint: "sk-...",
+    description: "Accelerated DeepSeek, Qwen, GLM, and open multimodal models"
+  },
+  venice: {
+    id: "venice",
+    name: "Venice AI",
+    protocol: "openai",
+    baseUrl: "https://api.venice.ai/api/v1",
+    docsUrl: "https://venice.ai/settings/api",
+    keyHint: "venice key",
+    description: "Privacy-first zero-data-retention open-weight inference"
+  },
+  hyperbolic: {
+    id: "hyperbolic",
+    name: "Hyperbolic",
+    protocol: "openai",
+    baseUrl: "https://api.hyperbolic.xyz/v1",
+    docsUrl: "https://app.hyperbolic.xyz/settings",
+    keyHint: "hyperbolic key",
+    description: "Serverless GPU inference for frontier open models"
+  },
+  minimax: {
+    id: "minimax",
+    name: "MiniMax",
+    protocol: "openai",
+    baseUrl: "https://api.minimax.io/v1",
+    docsUrl: "https://platform.minimax.io/user-center/basic-information/interface-key",
+    keyHint: "minimax key",
+    description: "Official MiniMax M-series language and creative models"
   }
 };
 var BYOK_PROVIDER_LIST = Object.values(BYOK_PROVIDERS);
-var SESSION_TTL_MS2 = 24 * 60 * 60 * 1e3;
-var MAX_SESSIONS2 = 500;
+var SESSION_TTL_MS = 24 * 60 * 60 * 1e3;
+var MAX_SESSIONS = 500;
 var REQUEST_TIMEOUT_MS = 25e3;
 var MODEL_FETCH_TIMEOUT_MS = 12e3;
 var vaults = /* @__PURE__ */ new Map();
@@ -869,14 +636,14 @@ function getOrCreateByokVault(existingSessionId) {
       return { sessionId: existingSessionId, vault: found };
     }
   }
-  if (vaults.size >= MAX_SESSIONS2) {
+  if (vaults.size >= MAX_SESSIONS) {
     const oldest = vaults.keys().next().value;
     if (oldest) vaults.delete(oldest);
   }
-  const sessionId = crypto2.randomBytes(32).toString("hex");
+  const sessionId = crypto.randomBytes(32).toString("hex");
   const vault = {
     createdAt: now,
-    expiresAt: now + SESSION_TTL_MS2,
+    expiresAt: now + SESSION_TTL_MS,
     keys: /* @__PURE__ */ new Map()
   };
   vaults.set(sessionId, vault);
@@ -986,7 +753,7 @@ function normalizeByokModels(providerId, payload) {
     }
   } else {
     const list = Array.isArray(root.data) ? root.data : Array.isArray(root.models) ? root.models : Array.isArray(payload) ? payload : [];
-    const skipRegex = /^(text-embedding|whisper-|tts-|dall-e-|gpt-image-|omni-moderation|moderation|babbage|davinci|rerank)/i;
+    const skipRegex = /(?:^|\/)(text-embedding|embed|bge-|e5-|whisper-|tts-|dall-e-|gpt-image-|omni-moderation|moderation|babbage|davinci|rerank|jina-reranker)/i;
     for (const item of list) {
       if (typeof item === "string") {
         if (!skipRegex.test(item)) pushModel(item);
@@ -1198,8 +965,15 @@ var PREFERRED_AUTO_MODEL_PRIORITY = [
   "claude-3-7-sonnet",
   "claude-3-5-sonnet",
   "claude-3-5-haiku",
+  "llama-4",
   "llama-3.3-70b",
   "deepseek-chat",
+  "command-a",
+  "kimi-k2",
+  "qwen3",
+  "qwen2.5",
+  "glm-4",
+  "minimax",
   "mistral-small",
   "grok-3-mini",
   "acestep-v15-xl-turbo",
@@ -1271,12 +1045,6 @@ function capabilitiesForTask(mode, subtask) {
     default:
       return ["text"];
   }
-}
-function capabilitiesForMusicTask(taskType) {
-  if (taskType === "cover" || taskType === "repaint" || taskType === "extract") {
-    return ["text_to_speech", "speech_to_text"];
-  }
-  return ["text_to_speech"];
 }
 var ServerGeminiRouterAdapter = class extends BaseProvider {
   static {
@@ -1383,132 +1151,6 @@ var ByokVaultRouterAdapter = class extends BaseProvider {
   }
   translateError(err) {
     return super.translateError(err);
-  }
-};
-var AceMusicSessionRouterAdapter = class extends BaseProvider {
-  constructor(providerId, baseUrl, token, extraModelIds = []) {
-    const cleanBase = baseUrl.replace(/\/+$/, "").replace(/\/v1$/i, "");
-    const seen = /* @__PURE__ */ new Set();
-    const models = [];
-    const addMusicModel = (id, supportsBaseTasks) => {
-      const trimmed = id.trim();
-      if (!trimmed || seen.has(trimmed)) return;
-      seen.add(trimmed);
-      const isBase = supportsBaseTasks || /base/i.test(trimmed);
-      models.push({
-        id: trimmed,
-        capabilities: isBase ? ["text_to_speech", "speech_to_text"] : ["text_to_speech"],
-        limits: { rpm: 30, rpd: 500 }
-      });
-    };
-    for (const m of ACE_STEP_XL_MODELS) {
-      addMusicModel(
-        m.id,
-        Boolean(m.supportedTasks?.some((t) => t === "cover" || t === "repaint" || t === "extract"))
-      );
-    }
-    for (const id of extraModelIds) {
-      addMusicModel(id, false);
-    }
-    const config = {
-      id: providerId,
-      name: ACEMUSIC_PROVIDERS[providerId]?.label || "ACE Music",
-      base_url: cleanBase,
-      auth: "bearer",
-      limit_scope: "account",
-      openai_compatible: false,
-      confidence: "official",
-      models
-    };
-    super(config);
-    this.baseUrlValue = cleanBase;
-    this.tokenValue = token;
-  }
-  async invoke(request, model) {
-    const p = request.payload;
-    const payload = buildAceStepPayload(
-      {
-        model: model.id,
-        prompt: p.prompt,
-        lyrics: p.lyrics,
-        bpm: p.bpm,
-        keySignature: p.keySignature,
-        durationSeconds: p.durationSeconds,
-        language: p.language,
-        taskType: p.taskType,
-        inferenceSteps: p.inferenceSteps,
-        guidanceScale: p.guidanceScale,
-        shift: p.shift,
-        seed: p.seed,
-        thinking: p.thinking,
-        audioFormat: p.audioFormat,
-        instrumental: p.instrumental
-      },
-      this.tokenValue
-    );
-    const candidateEndpoints = [`${this.baseUrlValue}/release_task`, `${this.baseUrlValue}/v1/music/generate`];
-    let lastStatus = 500;
-    let lastError = "Failed to submit generation task.";
-    for (const endpoint of candidateEndpoints) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 15e3);
-      try {
-        const upstream = await fetch(endpoint, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${this.tokenValue}`,
-            "Content-Type": "application/json",
-            Accept: "application/json"
-          },
-          body: JSON.stringify(payload),
-          signal: controller.signal
-        });
-        clearTimeout(timer);
-        if (upstream.status === 404) {
-          lastStatus = 404;
-          lastError = `Endpoint ${endpoint} not found.`;
-          continue;
-        }
-        const text = await upstream.text();
-        let parsed = {};
-        try {
-          parsed = JSON.parse(text);
-        } catch {
-          lastStatus = upstream.status || 500;
-          lastError = `Unexpected non-JSON response from ${endpoint} (HTTP ${upstream.status}).`;
-          continue;
-        }
-        if (!upstream.ok) {
-          const errField = parsed.error;
-          const msg = typeof errField === "object" && errField !== null && "message" in errField ? String(errField.message) : String(errField || parsed.message || `Generation request failed (HTTP ${upstream.status}).`);
-          throw new ProviderError(
-            msg,
-            upstream.status,
-            upstream.status === 429 ? 5e3 : void 0
-          );
-        }
-        const dataObj = parsed.data && typeof parsed.data === "object" ? parsed.data : parsed;
-        const taskId = String(dataObj.task_id || dataObj.job_id || dataObj.id || "").trim();
-        if (!taskId) {
-          throw new ProviderError("Upstream response did not include a task_id or job_id.", 502);
-        }
-        return {
-          servedBy: { provider: this.config.id, model: model.id },
-          data: {
-            taskId,
-            inferenceSteps: payload.inference_steps,
-            guidanceScale: payload.guidance_scale,
-            shift: payload.shift,
-            taskType: payload.task_type
-          }
-        };
-      } catch (err) {
-        clearTimeout(timer);
-        if (err instanceof ProviderError) throw err;
-        lastError = err instanceof Error ? err.message : "Failed to submit generation task.";
-      }
-    }
-    throw new ProviderError(lastError, lastStatus >= 400 && lastStatus < 600 ? lastStatus : 502);
   }
 };
 function selectRepresentativeModels(models, preferredModel, providerId, protocol) {
@@ -1729,71 +1371,68 @@ var StudioAiRouterEngine = class {
       throw err;
     }
   }
-  async routeMusicTask(params) {
-    const creds = resolveActiveCredentials(params.authHeader);
-    if (!creds) {
-      throw new ProviderError("Connect your ACE-Step API account before generating audio.", 401);
-    }
-    const rawPreferred = (params.preferredModel || "").trim();
-    const isAuto = !rawPreferred || rawPreferred === "auto" || rawPreferred === "__auto__";
-    const registry = new Registry(new MemoryConfigurationSource({ providers: [] }));
-    const adapter = new AceMusicSessionRouterAdapter(
-      creds.providerId,
-      creds.baseUrl,
-      creds.token,
-      !isAuto ? [rawPreferred] : []
-    );
-    registry.registerAdapter(adapter);
-    let targetCapabilities = capabilitiesForMusicTask(params.payload.taskType);
-    if (targetCapabilities.includes("speech_to_text") && registry.getCandidates(targetCapabilities).length === 0) {
-      targetCapabilities = ["text_to_speech"];
-    }
-    let lastUpstreamError = null;
-    const requestBus = new EventBus();
-    requestBus.on("request:start", (ev) => this.eventBus.emit("request:start", ev));
-    requestBus.on("request:success", (ev) => this.eventBus.emit("request:success", ev));
-    requestBus.on("provider:rate_limited", (ev) => this.eventBus.emit("provider:rate_limited", ev));
-    requestBus.on("request:fallback", (ev) => {
-      lastUpstreamError = `${ev.attemptedProvider}/${ev.attemptedModel}: ${ev.error}`;
-      this.eventBus.emit("request:fallback", ev);
-    });
-    const router = new CapabilityRouter(
-      registry,
-      this.quota,
-      this.breaker,
-      this.metrics,
-      requestBus,
-      this.strategy
-    );
-    const request = {
-      capabilities: targetCapabilities,
-      payload: params.payload,
-      preferredProvider: creds.providerId,
-      preferredModel: isAuto ? void 0 : rawPreferred,
-      timeoutMs: 2e4
-    };
-    try {
-      const response = await router.route(request);
-      return {
-        ...response.data,
-        servedBy: response.servedBy,
-        routedCapabilities: targetCapabilities,
-        autoRouted: isAuto
-      };
-    } catch (err) {
-      if (err instanceof NoProviderAvailableError) {
-        if (lastUpstreamError) {
-          throw new ProviderError(`Music generation failed (${lastUpstreamError})`, 502);
-        }
-        throw new ProviderError(
-          `No connected music model supports required capabilities (${err.capabilities.join(", ")}).`,
-          503
-        );
-      }
-      throw err;
-    }
-  }
 };
+
+// src/utils/roleSkills.ts
+var TOOLKIT_SKILL_ORDER = [
+  "hooks",
+  "wordplay",
+  "rhymes",
+  "polish",
+  "critique",
+  "section"
+];
+var LYRIC_SUB_SKILL_ORDER = [
+  "default",
+  "syllables",
+  ...TOOLKIT_SKILL_ORDER
+];
+var MAX_ROLE_SKILL_CHARS = 2400;
+var DEFAULT_ROLE_PROMPTS = {
+  lyrics: "You are a professional songwriter writing singable, rhythmic lyrics ready for vocal synthesis and AI music generation. Use clean bracketed section headers like [Verse], [Chorus], and [Bridge]. Keep line lengths consistent inside matching sections, match the emotional arc to the target BPM and key, favor vivid sensory imagery over clich\xE9s, and ensure natural stressed-syllable cadence. Output ONLY the lyrics with no preamble or commentary.",
+  lyricsSyllables: 'You are a vocal phrasing specialist for a singing synthesizer. Write singable, poetic song lyrics split cleanly into individual pronounceable syllables matching the exact requested syllable count. Separate sustained vowel holds with "-" when helpful. Return ONLY a valid JSON object matching: {"fullLine":"readable lyric line","syllables":["syl","la","ble"]}.',
+  lyricsToolkit: {
+    hooks: 'You are a hit songwriter specializing in unforgettable hooks and choruses. Generate 4 distinct, singable hook variations (2-4 lines each) separated by blank lines with a short label like "Hook 1 \u2014 Anthemic:". Match the tempo and key energy, emphasize rhythmic memorability, and avoid clich\xE9s. Output the variations directly with no preamble.',
+    wordplay: "You are a lyricist renowned for sharp wordplay, double entendres, vivid metaphors, internal rhymes, and sensory imagery. Give 6-8 punchy wordplay lines or clever flips tailored to the song context, each briefly tagged with the device used (e.g. [Metaphor], [Internal Rhyme], [Double Entendre], [Alliteration]). No preamble.",
+    rhymes: 'You are a songwriting rhyming coach. Provide contextual rhyme sets grouped under "Perfect Rhymes:", "Slant / Assonance:", "Multisyllabic / Mosaic:", and "Internal Rhyme Pairs:". Tailor every suggestion to fit the song mood, meter, and meaning. Output clean concise lists with no preamble.',
+    polish: "You are a professional lyric doctor and producer. Rewrite and elevate the provided lyrics so they are sharper, more vivid, clich\xE9-free, tighter in meter, and effortless to sing at the target BPM. Preserve bracketed section tags like [Verse], [Chorus], [Bridge]. Output ONLY the polished lyrics with no preamble.",
+    critique: "You are a candid A&R songwriter giving structured, actionable lyric feedback. Cover: Hook Strength, Rhyme Craft, Flow & Cadence at BPM, Imagery & Clich\xE9s, and 3 Specific Line Upgrades. Keep it concise, specific, and constructive.",
+    section: "You are a professional songwriter. Write ONE cohesive song section with its bracketed header (e.g. [Pre-Chorus], [Bridge], [Verse 2], [Outro]) that fits seamlessly with the existing lyrics, rhyme scheme, meter, and tempo. Output ONLY the section lyrics with no preamble."
+  },
+  style: "You are a music producer writing concise, vivid style and arrangement prompts for AI music synthesis engines. Describe genre, vocal timbre, instrumentation, rhythmic groove, mix character, and dynamic energy arc in 1-2 tight sentences (under 360 characters). Avoid artist name-drops, quotes, bullet lists, or preamble. Output ONLY the plain style prompt text.",
+  compose: 'You are a precision melody and lyric composer for a singing synthesizer DAW. Generate musically coherent, singable phrases with natural syllable splits (one syllable per note, use "-" for sustained melisma notes), matching diatonic/functional chord symbols, and expressive vibrato/breath hints. Keep all MIDI pitches within comfortable vocal range (53 to 79). Ensure note startBeat + durationBeats never exceeds totalBeats and notes do not overlap. Respond ONLY with a valid JSON object matching: {"title":"2-4 word title","chords":[{"symbol":"Am7","startBeat":0,"durationBeats":4}],"notes":[{"pitch":64,"startBeat":0,"durationBeats":1,"lyric":"sil","velocity":0.8,"vibratoDepth":0.25,"breathBefore":false}]}.'
+};
+function sanitizeText(raw, maxLen) {
+  if (typeof raw !== "string") return void 0;
+  const trimmed = raw.trim();
+  if (!trimmed) return void 0;
+  return trimmed.slice(0, maxLen);
+}
+function getRoleSkillBasePrompt(role, overrides, subSkill) {
+  if (role === "style") {
+    return sanitizeText(overrides?.style, MAX_ROLE_SKILL_CHARS) || DEFAULT_ROLE_PROMPTS.style;
+  }
+  if (role === "compose") {
+    return sanitizeText(overrides?.compose, MAX_ROLE_SKILL_CHARS) || DEFAULT_ROLE_PROMPTS.compose;
+  }
+  if (subSkill === "syllables") {
+    return sanitizeText(overrides?.lyricsSyllables, MAX_ROLE_SKILL_CHARS) || DEFAULT_ROLE_PROMPTS.lyricsSyllables;
+  }
+  if (subSkill && subSkill !== "default") {
+    return sanitizeText(overrides?.lyricsToolkit?.[subSkill], MAX_ROLE_SKILL_CHARS) || DEFAULT_ROLE_PROMPTS.lyricsToolkit[subSkill];
+  }
+  return sanitizeText(overrides?.lyrics, MAX_ROLE_SKILL_CHARS) || DEFAULT_ROLE_PROMPTS.lyrics;
+}
+function resolveRoleSystemPrompt(role, options) {
+  const directCustom = sanitizeText(options?.customSkillText, MAX_ROLE_SKILL_CHARS);
+  const base = directCustom || getRoleSkillBasePrompt(role, options?.overrides, options?.subSkill);
+  const modelExtra = sanitizeText(options?.modelOverride, 1200);
+  if (!modelExtra) return base;
+  return `${base}
+
+Additional model instructions:
+${modelExtra}`;
+}
 
 // server.ts
 dotenv.config();
@@ -1801,6 +1440,11 @@ var __filename = fileURLToPath(import.meta.url);
 var __dirname = path.dirname(__filename);
 var PORT = Number(process.env.PORT || 3e3);
 var HOST = process.env.HOST || "0.0.0.0";
+function extractBearerToken(header) {
+  if (!header) return null;
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() || null : null;
+}
 function getAiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
@@ -1811,6 +1455,12 @@ function getAiClient() {
 }
 var aiRouter = new StudioAiRouterEngine(getAiClient);
 var app = express();
+app.disable("x-powered-by");
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  next();
+});
 app.use(express.json({ limit: "2mb" }));
 app.get("/api/health", (_req, res) => {
   res.json({
@@ -1824,7 +1474,6 @@ app.get("/api/ai-router/status", (req, res) => {
   const sessionId = extractBearerToken(req.headers.authorization);
   res.json(aiRouter.getStatus(sessionId));
 });
-var COMPOSE_SYSTEM_INSTRUCTION = 'You are a precision melody and lyric composer for a singing synthesizer DAW. Generate musically coherent, singable phrases with natural syllable splits (one syllable per note, use "-" for sustained melisma notes), matching chord symbols, and expressive vibrato/breath hints. Keep all MIDI pitches within comfortable vocal range (53 to 79). Ensure note startBeat + durationBeats never exceeds totalBeats and notes do not overlap. Respond ONLY with a valid JSON object matching: {"title":"2-4 word title","chords":[{"symbol":"Am7","startBeat":0,"durationBeats":4}],"notes":[{"pitch":64,"startBeat":0,"durationBeats":1,"lyric":"sil","velocity":0.8,"vibratoDepth":0.25,"breathBefore":false}]}.';
 app.post("/api/compose", async (req, res) => {
   const body = req.body || {};
   const prompt = String(body.prompt || "").trim();
@@ -1880,7 +1529,10 @@ app.post("/api/compose", async (req, res) => {
   try {
     const routed = await aiRouter.routeTask({
       capabilities: capabilitiesForTask("compose"),
-      systemPrompt: COMPOSE_SYSTEM_INSTRUCTION,
+      systemPrompt: resolveRoleSystemPrompt("compose", {
+        customSkillText: typeof body.customSkill === "string" ? body.customSkill : void 0,
+        modelOverride: typeof body.modelOverride === "string" ? body.modelOverride : void 0
+      }),
       userPrompt,
       expectJson: true,
       jsonSchema: composeSchema,
@@ -1907,7 +1559,6 @@ app.post("/api/compose", async (req, res) => {
     res.status(status).json({ error: message });
   }
 });
-var LYRICS_SYSTEM_INSTRUCTION = 'Write singable, poetic song lyrics split cleanly into individual syllables separated by spaces. Return ONLY a valid JSON object matching: {"fullLine":"readable lyric line","syllables":["syl","la","ble"]}.';
 app.post("/api/lyrics", async (req, res) => {
   const body = req.body || {};
   const theme = String(body.theme || "night sky and quiet resilience").trim().slice(0, 200);
@@ -1932,7 +1583,11 @@ app.post("/api/lyrics", async (req, res) => {
   try {
     const routed = await aiRouter.routeTask({
       capabilities: capabilitiesForTask("lyrics-json"),
-      systemPrompt: LYRICS_SYSTEM_INSTRUCTION,
+      systemPrompt: resolveRoleSystemPrompt("lyrics", {
+        subSkill: "syllables",
+        customSkillText: typeof body.customSkill === "string" ? body.customSkill : void 0,
+        modelOverride: typeof body.modelOverride === "string" ? body.modelOverride : void 0
+      }),
       userPrompt,
       expectJson: true,
       jsonSchema: lyricsSchema,
@@ -1973,53 +1628,45 @@ app.post("/api/studio-sync/text", async (req, res) => {
   const language = String(body.language || "English").slice(0, 32);
   const styleContext = String(body.styleContext || "").trim().slice(0, 600);
   const task = String(body.task || "polish").trim().slice(0, 40);
-  const toolkitPrompts = {
-    hooks: {
-      sys: 'You are a hit songwriter specializing in unforgettable hooks and choruses. Generate 4 distinct, singable hook variations (2-4 lines each) separated by blank lines with a short label like "Hook 1 \u2014 Anthemic:". Match the tempo and key energy. No preamble.',
-      user: `Write 4 catchy ${language} hook/chorus variations at ${bpm} BPM in ${keySignature}. Theme/mood: ${prompt || "elevate the lyrics"}.${styleContext ? ` Style: ${styleContext}.` : ""}${targetText ? `
+  const toolkitUserPrompts = {
+    hooks: `Write 4 catchy ${language} hook/chorus variations at ${bpm} BPM in ${keySignature}. Theme/mood: ${prompt || "elevate the lyrics"}.${styleContext ? ` Style: ${styleContext}.` : ""}${targetText ? `
 
 Current lyrics context:
-${targetText}` : ""}`
-    },
-    wordplay: {
-      sys: "You are a lyricist renowned for sharp wordplay, double entendres, vivid metaphors, internal rhymes, and sensory imagery. Give 6-8 punchy wordplay lines or clever flips tailored to the song context, each briefly tagged with the device used (e.g. [Metaphor], [Internal Rhyme], [Double Entendre], [Alliteration]). No preamble.",
-      user: `Generate creative ${language} wordplay ideas for a track at ${bpm} BPM in ${keySignature}. Focus/word/direction: ${prompt || "fresh imagery and clever flips"}.${targetText ? `
+${targetText}` : ""}`,
+    wordplay: `Generate creative ${language} wordplay ideas for a track at ${bpm} BPM in ${keySignature}. Focus/word/direction: ${prompt || "fresh imagery and clever flips"}.${targetText ? `
 
 Current lyrics:
-${targetText}` : ""}`
-    },
-    rhymes: {
-      sys: 'You are a songwriting rhyming coach. Provide contextual rhyme sets grouped under "Perfect Rhymes:", "Slant / Assonance:", "Multisyllabic / Mosaic:", and "Internal Rhyme Pairs:". Tailor every suggestion to fit the song mood and meaning. Output clean concise lists with no preamble.',
-      user: `Find context-aware ${language} rhymes for: "${prompt}".${styleContext ? ` Style: ${styleContext}.` : ""}${targetText ? `
+${targetText}` : ""}`,
+    rhymes: `Find context-aware ${language} rhymes for: "${prompt}".${styleContext ? ` Style: ${styleContext}.` : ""}${targetText ? `
 
 Song context:
-${targetText}` : ""}`
-    },
-    polish: {
-      sys: "You are a professional lyric doctor and producer. Rewrite and elevate the provided lyrics so they are sharper, more vivid, clich\xE9-free, tighter in meter, and effortless to sing at the target BPM. Preserve section tags like [Verse], [Chorus], [Bridge]. Output ONLY the polished lyrics with no preamble.",
-      user: `Polish these ${language} lyrics for a ${bpm} BPM song in ${keySignature}. Direction: ${prompt || "tighten rhythm, cut clich\xE9s, strengthen rhymes and emotional imagery"}.
+${targetText}` : ""}`,
+    polish: `Polish these ${language} lyrics for a ${bpm} BPM song in ${keySignature}. Direction: ${prompt || "tighten rhythm, cut clich\xE9s, strengthen rhymes and emotional imagery"}.
 
 Lyrics:
-${targetText || prompt}`
-    },
-    critique: {
-      sys: "You are a candid A&R songwriter giving structured, actionable lyric feedback. Cover: Hook Strength, Rhyme Craft, Flow & Cadence at BPM, Imagery & Clich\xE9s, and 3 Specific Line Upgrades. Keep it concise, specific, and encouraging.",
-      user: `Critique these ${language} lyrics for a ${bpm} BPM song in ${keySignature}.${styleContext ? ` Style: ${styleContext}.` : ""}
+${targetText || prompt}`,
+    critique: `Critique these ${language} lyrics for a ${bpm} BPM song in ${keySignature}.${styleContext ? ` Style: ${styleContext}.` : ""}
 
 Lyrics:
-${targetText || prompt}`
-    },
-    section: {
-      sys: "You are a professional songwriter. Write ONE cohesive song section with its bracketed header (e.g. [Pre-Chorus], [Bridge], [Verse 2], [Outro]) that fits seamlessly with the existing lyrics, meter, and tempo. Output ONLY the section lyrics with no preamble.",
-      user: `Write the requested ${language} song section at ${bpm} BPM in ${keySignature}. Request: ${prompt}.${styleContext ? ` Style: ${styleContext}.` : ""}${targetText ? `
+${targetText || prompt}`,
+    section: `Write the requested ${language} song section at ${bpm} BPM in ${keySignature}. Request: ${prompt}.${styleContext ? ` Style: ${styleContext}.` : ""}${targetText ? `
 
 Existing lyrics to match:
 ${targetText}` : ""}`
-    }
   };
-  const selectedToolkit = toolkitPrompts[task] || toolkitPrompts.polish;
-  const systemPrompt = mode === "style" ? "You are a music producer writing concise, vivid style/arrangement prompts for AI music synthesis engines. Describe genre, vocal timbre, instrumentation, groove, mix character, and energy arc in 1-2 sentences (under 360 characters). Output ONLY the plain style prompt text with no quotes or preamble." : mode === "toolkit" ? selectedToolkit.sys : "You are a professional songwriter writing singable, rhythmic lyrics ready for vocal synthesis and AI music generation. Use clean section headers like [Verse], [Chorus], and [Bridge] with concise lines that match the tempo and mood. Output ONLY the lyrics with no preamble.";
-  const userPrompt = mode === "style" ? `Write a style prompt for a ${durationSeconds}-second song in ${keySignature} at ${bpm} BPM (${language} vocal). Theme/mood: ${prompt}.` : mode === "toolkit" ? selectedToolkit.user : `Write ${language} song lyrics for a ${durationSeconds}-second track in ${keySignature} at ${bpm} BPM. Theme: ${prompt}.${styleContext ? ` Musical style: ${styleContext}.` : ""}`;
+  const validToolkitTask = task in toolkitUserPrompts ? task : "polish";
+  const customSkillText = typeof body.customSkill === "string" ? body.customSkill : void 0;
+  const modelOverride = typeof body.modelOverride === "string" ? body.modelOverride : void 0;
+  const systemPrompt = mode === "style" ? resolveRoleSystemPrompt("style", { customSkillText, modelOverride }) : mode === "toolkit" ? resolveRoleSystemPrompt("lyrics", {
+    subSkill: validToolkitTask,
+    customSkillText,
+    modelOverride
+  }) : resolveRoleSystemPrompt("lyrics", {
+    subSkill: "default",
+    customSkillText,
+    modelOverride
+  });
+  const userPrompt = mode === "style" ? `Write a style prompt for a ${durationSeconds}-second song in ${keySignature} at ${bpm} BPM (${language} vocal). Theme/mood: ${prompt}.` : mode === "toolkit" ? toolkitUserPrompts[validToolkitTask] : `Write ${language} song lyrics for a ${durationSeconds}-second track in ${keySignature} at ${bpm} BPM. Theme: ${prompt}.${styleContext ? ` Musical style: ${styleContext}.` : ""}`;
   const sessionId = extractBearerToken(req.headers.authorization);
   const preferredProvider = typeof body.providerId === "string" && body.providerId.trim() ? body.providerId.trim() : "auto";
   const preferredModel = typeof body.modelId === "string" && body.modelId.trim() ? body.modelId.trim() : "auto";
@@ -2028,7 +1675,7 @@ ${targetText}` : ""}`
     const routed = await aiRouter.routeTask({
       capabilities: capabilitiesForTask(
         mode === "toolkit" ? "toolkit" : mode === "style" ? "style" : "lyrics-text",
-        task
+        validToolkitTask
       ),
       systemPrompt,
       userPrompt,
@@ -2122,229 +1769,6 @@ app.post("/api/byok/disconnect", (req, res) => {
   deleteByokKeyEntry(sessionId);
   res.json(serializeVaultStatus(null));
 });
-app.get("/api/acemusic/catalog", (_req, res) => {
-  res.json({
-    models: ACE_STEP_XL_MODELS,
-    providers: Object.values(ACEMUSIC_PROVIDERS)
-  });
-});
-app.get("/api/acemusic/status", async (req, res) => {
-  const creds = resolveActiveCredentials(req.headers.authorization);
-  if (!creds) {
-    res.json({
-      connected: false,
-      source: "none",
-      providerId: "acemusic",
-      baseUrl: ACEMUSIC_PROVIDERS.acemusic.baseUrl,
-      providers: Object.values(ACEMUSIC_PROVIDERS),
-      models: []
-    });
-    return;
-  }
-  try {
-    const models = await fetchUpstreamModels(creds.baseUrl, creds.token);
-    res.json({
-      connected: true,
-      source: creds.source,
-      providerId: creds.providerId,
-      baseUrl: creds.baseUrl,
-      providers: Object.values(ACEMUSIC_PROVIDERS),
-      models
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to verify ACE Music account.";
-    res.json({
-      connected: false,
-      source: creds.source,
-      providerId: creds.providerId,
-      baseUrl: creds.baseUrl,
-      providers: Object.values(ACEMUSIC_PROVIDERS),
-      models: [],
-      error: message
-    });
-  }
-});
-app.post("/api/acemusic/connect", async (req, res) => {
-  const body = req.body || {};
-  const token = typeof body.token === "string" ? body.token.trim() : "";
-  if (!token || token.length < 6 || token.length > 512) {
-    res.status(400).json({ error: "Please provide a valid acemusic.ai account API token." });
-    return;
-  }
-  const provider = resolveProvider(body.providerId);
-  try {
-    const models = await fetchUpstreamModels(provider.baseUrl, token);
-    const { sessionId } = createAceMusicSession(token, provider.id, provider.baseUrl);
-    res.json({
-      connected: true,
-      sessionId,
-      providerId: provider.id,
-      baseUrl: provider.baseUrl,
-      models
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not connect to acemusic.ai.";
-    res.status(401).json({ error: message });
-  }
-});
-app.post("/api/acemusic/disconnect", (req, res) => {
-  const sessionId = extractBearerToken(req.headers.authorization);
-  deleteAceMusicSession(sessionId);
-  res.json({ ok: true });
-});
-app.get("/api/acemusic/models", async (req, res) => {
-  const creds = resolveActiveCredentials(req.headers.authorization);
-  if (!creds) {
-    res.status(401).json({ error: "Connect your acemusic.ai account first to load online models." });
-    return;
-  }
-  try {
-    const models = await fetchUpstreamModels(creds.baseUrl, creds.token);
-    res.json({ models, baseUrl: creds.baseUrl, providerId: creds.providerId });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to list online models.";
-    res.status(500).json({ error: message });
-  }
-});
-app.post("/api/acemusic/generate", async (req, res) => {
-  const body = req.body || {};
-  const prompt = String(body.prompt || "").trim();
-  const lyrics = String(body.lyrics || "").trim();
-  const instrumental = Boolean(body.instrumental);
-  const rawModel = typeof body.model === "string" ? body.model.trim().slice(0, 120) : "auto";
-  if (!prompt && !lyrics && !instrumental) {
-    res.status(400).json({ error: "Enter a style prompt or lyrics to generate with ACE-Step 1.5 XL." });
-    return;
-  }
-  try {
-    const routed = await aiRouter.routeMusicTask({
-      authHeader: req.headers.authorization,
-      preferredModel: rawModel || "auto",
-      payload: {
-        prompt,
-        lyrics,
-        bpm: Number(body.bpm) || 104,
-        keySignature: String(body.keySignature || "A minor"),
-        durationSeconds: Number(body.durationSeconds) || 30,
-        language: String(body.language || "en"),
-        taskType: typeof body.taskType === "string" ? body.taskType : "text2music",
-        inferenceSteps: Number(body.inferenceSteps),
-        guidanceScale: Number(body.guidanceScale),
-        shift: Number(body.shift),
-        seed: Number(body.seed),
-        thinking: body.thinking !== false,
-        audioFormat: typeof body.audioFormat === "string" ? body.audioFormat : "wav",
-        instrumental
-      }
-    });
-    res.json({
-      taskId: routed.taskId,
-      status: "queued",
-      model: routed.servedBy.model,
-      servedBy: routed.servedBy,
-      routedCapabilities: routed.routedCapabilities,
-      autoRouted: routed.autoRouted,
-      inferenceSteps: routed.inferenceSteps,
-      guidanceScale: routed.guidanceScale,
-      shift: routed.shift,
-      taskType: routed.taskType
-    });
-  } catch (err) {
-    const status = err instanceof ProviderError2 && err.status >= 400 && err.status < 600 ? err.status : 500;
-    const message = err instanceof Error ? err.message : "Failed to submit generation task.";
-    res.status(status).json({ error: message });
-  }
-});
-app.post("/api/acemusic/task", async (req, res) => {
-  const creds = resolveActiveCredentials(req.headers.authorization);
-  if (!creds) {
-    res.status(401).json({ error: "Connect your ACE-Step API account first." });
-    return;
-  }
-  const taskId = String(req.body?.taskId || "").trim().slice(0, 160);
-  if (!taskId || /[\r\n?#\\]/.test(taskId)) {
-    res.status(400).json({ error: "Missing or invalid taskId." });
-    return;
-  }
-  const cleanBase = creds.baseUrl.replace(/\/+$/, "").replace(/\/v1$/i, "");
-  const attempts = [
-    () => fetch(`${cleanBase}/query_result`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${creds.token}`,
-        "Content-Type": "application/json",
-        Accept: "application/json"
-      },
-      body: JSON.stringify({ task_id_list: [taskId], ai_token: creds.token })
-    }),
-    () => fetch(`${cleanBase}/v1/jobs/${encodeURIComponent(taskId)}`, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${creds.token}`,
-        Accept: "application/json"
-      }
-    })
-  ];
-  let lastError = "Failed to query task status.";
-  for (const run of attempts) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12e3);
-    try {
-      const upstream = await run();
-      clearTimeout(timer);
-      if (upstream.status === 404) {
-        lastError = "Task endpoint returned 404.";
-        continue;
-      }
-      const parsed = await upstream.json().catch(() => null);
-      if (!upstream.ok || !parsed) {
-        lastError = `Failed to poll task status (HTTP ${upstream.status}).`;
-        continue;
-      }
-      res.json(normalizeTaskResult(taskId, parsed));
-      return;
-    } catch (err) {
-      clearTimeout(timer);
-      lastError = err instanceof Error ? err.message : "Failed to query task status.";
-    }
-  }
-  res.status(500).json({ error: lastError });
-});
-app.get("/api/acemusic/audio", async (req, res) => {
-  const creds = resolveActiveCredentials(req.headers.authorization);
-  if (!creds) {
-    res.status(401).json({ error: "Authentication required to fetch generated audio." });
-    return;
-  }
-  const rawUrl = String(req.query.url || "").trim();
-  if (!isAllowedAudioUrl(rawUrl)) {
-    res.status(400).json({ error: "Blocked audio URL outside allowed acemusic.ai / acedata.cloud domains." });
-    return;
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2e4);
-  try {
-    const upstream = await fetch(rawUrl, {
-      method: "GET",
-      headers: { Authorization: `Bearer ${creds.token}` },
-      signal: controller.signal
-    });
-    clearTimeout(timer);
-    if (!upstream.ok) {
-      res.status(upstream.status).json({ error: `Failed to download audio (HTTP ${upstream.status}).` });
-      return;
-    }
-    const contentType = upstream.headers.get("content-type") || "audio/mpeg";
-    const arrayBuffer = await upstream.arrayBuffer();
-    res.setHeader("Content-Type", contentType);
-    res.setHeader("Cache-Control", "no-store");
-    res.send(Buffer.from(arrayBuffer));
-  } catch (err) {
-    clearTimeout(timer);
-    const message = err instanceof Error ? err.message : "Failed to stream generated audio.";
-    res.status(500).json({ error: message });
-  }
-});
 async function startServer() {
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
@@ -2376,6 +1800,9 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
+    app.all("/api/*", (_req, res) => {
+      res.status(404).json({ error: "API route not found." });
+    });
     const distPath = path.resolve(__dirname, "dist");
     app.use(express.static(distPath));
     app.get("*", (_req, res) => {

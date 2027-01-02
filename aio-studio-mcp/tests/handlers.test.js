@@ -67,3 +67,17 @@ test('MCP rejects traversal, control chars, non-MIDI imports, and preserves immu
   assert.equal(updated.name, 'Lead Vox');
 });
 
+test('package is configured as publishable @alsania-io/aio-studio-mcp CLI package', () => {
+  const pkgPath = new URL('../package.json', import.meta.url);
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  assert.equal(pkg.name, '@alsania-io/aio-studio-mcp');
+  assert.notEqual(pkg.private, true);
+  assert.equal(pkg.publishConfig?.access, 'public');
+  assert.equal(pkg.bin?.['aio-studio-mcp'], './src/server.js');
+  assert.ok(Array.isArray(pkg.files) && pkg.files.includes('src/') && pkg.files.includes('vendor/') && pkg.files.includes('skills/'));
+
+  const serverSrc = fs.readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  assert.ok(serverSrc.startsWith('#!/usr/bin/env node\n'));
+  assert.ok(serverSrc.includes('realpathSync'));
+});
+

@@ -1,4 +1,9 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { dispatch, TOOL_DEFS } from './handlers.js';
+
+const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
 function schemaFor() {
   return { type: 'object', additionalProperties: true };
@@ -10,7 +15,7 @@ function send(message) {
   process.stdout.write(body);
 }
 
-async function onMessage(msg) {
+export async function onMessage(msg) {
   if (!msg || typeof msg !== 'object') return;
   if (msg.id === undefined || msg.id === null) return;
   try {
@@ -21,7 +26,7 @@ async function onMessage(msg) {
         result: {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'aio-studio', version: '1.0.0' },
+          serverInfo: { name: pkg.name || '@alsania-io/aio-studio-mcp', version: pkg.version || '1.0.0' },
         },
       });
       return;
@@ -74,7 +79,7 @@ async function onMessage(msg) {
 
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
-function readStdio() {
+export function readStdio() {
   let buffer = Buffer.alloc(0);
   process.stdin.on('data', (chunk) => {
     buffer = Buffer.concat([buffer, chunk]);
@@ -111,5 +116,13 @@ function readStdio() {
   });
 }
 
-const invoked = process.argv[1] && process.argv[1].endsWith('server.js');
-if (invoked) readStdio();
+function isDirectEntry() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return process.argv[1].endsWith('server.js') || process.argv[1].endsWith('aio-studio-mcp');
+  }
+}
+
+if (isDirectEntry()) readStdio();

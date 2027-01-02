@@ -345,11 +345,11 @@ export const GUIDE_TOPICS: GuideTopic[] = [
   {
     id: 'mcp-server',
     category: 'desktop-mobile',
-    title: 'Model Context Protocol Server (aio-studio-mcp)',
+    title: 'Model Context Protocol Server (@alsania-io/aio-studio-mcp)',
     summary: 'Use headless tools and role skill packs with compatible AI coding and workflow agents.',
-    keywords: ['mcp', 'aio-studio-mcp', 'json-rpc', 'stdio', 'headless', 'agent', 'tools', 'skill packs'],
+    keywords: ['mcp', 'aio-studio-mcp', '@alsania-io/aio-studio-mcp', 'npm', 'npx', 'json-rpc', 'stdio', 'headless', 'agent', 'tools', 'skill packs'],
     details: [
-      'aio-studio-mcp is a zero-dependency stdio JSON-RPC server bundled in the repository.',
+      '@alsania-io/aio-studio-mcp is a zero-dependency stdio JSON-RPC Node package bundled in aio-studio-mcp/ and ready to publish to npm.',
       'It exposes 21 headless tools for creating/editing projects, inspecting tracks, importing/exporting MIDI, and managing workspace state.',
       'It also ships 5 companion skill packs (aio-studio plus the 4 role skills) documented in aio-studio-mcp/README.md.',
     ],

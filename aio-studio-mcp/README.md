@@ -1,4 +1,4 @@
-# aio-studio-mcp
+# @alsania-io/aio-studio-mcp
 
 Zero-dependency stdio MCP server for [AIO Studio](https://github.com/alsania-io/AIO-Studio), exposing 21 headless tools over Content-Length framed JSON-RPC.
 
@@ -14,6 +14,14 @@ Not bundled (browser only): IndexedDB `aio-studio-db`, Web Audio rendering, WAV 
 
 ## Usage
 
+Once published to npm:
+
+```bash
+AIO_STUDIO_MCP_DATA=./data AIO_STUDIO_URL=http://127.0.0.1:3000 npx @alsania-io/aio-studio-mcp
+```
+
+Or run locally from this package directory:
+
 ```bash
 make test
 AIO_STUDIO_MCP_DATA=./data AIO_STUDIO_URL=http://127.0.0.1:3000 node src/server.js
@@ -25,6 +33,14 @@ From the parent AIO Studio repository root:
 npm run mcp:test
 npm run mcp:vendor
 npm run mcp
+```
+
+## Publishing to npm
+
+```bash
+cd aio-studio-mcp
+npm run pack:dry          # verify included files (src/, vendor/, skills/, README.md, LICENSE)
+npm publish --access public
 ```
 
 Regenerate vendor bundles after editing AIO Studio modules: `make vendor` (defaults to the parent repo when `src/utils/music.ts` is present, or override with `AIO_STUDIO_ROOT=/path/to/AIO-Studio make vendor`).

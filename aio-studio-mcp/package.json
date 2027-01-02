@@ -1,15 +1,58 @@
 {
   "name": "@alsania-io/aio-studio-mcp",
   "version": "1.0.0",
-  "private": true,
   "type": "module",
-  "description": "Zero-dependency stdio MCP for AIO Studio project editing, lyric toolkit, MIDI, and live HTTP API.",
+  "description": "Zero-dependency stdio MCP server for AIO Studio project editing, lyric toolkit, MIDI, and live HTTP API.",
+  "license": "MIT",
+  "author": "Alsania (Sigma)",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "aio-studio",
+    "music",
+    "midi",
+    "lyrics",
+    "songwriting",
+    "alsania"
+  ],
+  "homepage": "https://github.com/alsania-io/AIO-Studio/tree/main/aio-studio-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/alsania-io/AIO-Studio/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alsania-io/AIO-Studio.git",
+    "directory": "aio-studio-mcp"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "main": "./src/handlers.js",
+  "exports": {
+    ".": "./src/handlers.js",
+    "./server": "./src/server.js",
+    "./http-bridge": "./src/httpBridge.js",
+    "./workspace": "./src/workspace.js",
+    "./package.json": "./package.json"
+  },
   "bin": {
     "aio-studio-mcp": "./src/server.js"
   },
+  "files": [
+    "src/",
+    "vendor/",
+    "skills/",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test tests/handlers.test.js",
-    "vendor": "bash scripts/vendor.sh"
+    "vendor": "bash scripts/vendor.sh",
+    "prepack": "npm test",
+    "pack:dry": "npm pack --dry-run"
   }
 }
